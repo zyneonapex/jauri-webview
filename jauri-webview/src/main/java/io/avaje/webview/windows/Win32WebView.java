@@ -117,6 +117,7 @@ public final class Win32WebView extends WebviewBase {
   private volatile boolean windowDestroyed;
 
   private final Arena arenaStubs = Arena.ofShared();
+  private final List<MemorySegment> windowClasses = new ArrayList<>(3);
 
   private volatile MemorySegment hwnd, hwndMsg, hwndWidget;
 
@@ -223,11 +224,36 @@ public final class Win32WebView extends WebviewBase {
   @Override
   public void run() {
     pumpLoop(() -> windowDestroyed);
+    if (controller != null) {
+      closed = true;
+      doClose();
+    }
+    releaseWindowClasses();
     arenaStubs.close();
   }
 
+  // The message-only window has its own parent. Windows can still dispatch queued WM_APP
+  // messages to it after the main window and its widget have been destroyed.
+  private synchronized void releaseWindowClasses() {
+    try {
+      if ((int) Win32.DestroyWindow.invokeExact(hwndMsg) == 0) {
+        throw new IllegalStateException("DestroyWindow (message) failed");
+      }
+      hwndMsg = MemorySegment.NULL;
+      pending.clear();
+      final var hInstance = Win32.getModuleHandle();
+      for (final var atom : windowClasses) {
+        if ((int) Win32.UnregisterClassW.invokeExact(atom, hInstance) == 0) {
+          throw new IllegalStateException("UnregisterClassW failed");
+        }
+      }
+    } catch (final Throwable t) {
+      throw new IllegalStateException("Failed to release Win32 window callbacks", t);
+    }
+  }
+
   @Override
-  public void close() {
+  public synchronized void close() {
     if (closed) {
       return;
     }
@@ -236,7 +262,7 @@ public final class Win32WebView extends WebviewBase {
   }
 
   private void doClose() {
-    if (hwnd != null && hwnd.address() != 0) {
+    if (!windowDestroyed && hwnd != null && hwnd.address() != 0) {
       try {
         final var _ = (int) Win32.ShowWindow.invokeExact(hwnd, Win32.SW_HIDE);
       } catch (final Throwable ignored) {
@@ -244,18 +270,19 @@ public final class Win32WebView extends WebviewBase {
     }
     if (controller != null) {
       controller.close();
+      controller = null;
+    }
+    if (webView2 != null) {
+      webView2.release();
+      webView2 = null;
     }
     assetHandler = null;
     final var env = environment;
     environment = MemorySegment.NULL;
     if (env.address() != 0) {
-      try {
-        final var _ =
-            (long) Win32.resolve(env, 2, FunctionDescriptor.of(JAVA_LONG, ADDRESS)).invokeExact(env);
-      } catch (final Throwable ignored) {
-      }
+      Win32.release(env);
     }
-    if (hwnd != null && hwnd.address() != 0) {
+    if (!windowDestroyed && hwnd != null && hwnd.address() != 0) {
       try {
         final var _ = (int) Win32.DestroyWindow.invokeExact(hwnd);
       } catch (final Throwable ignored) {
@@ -451,14 +478,15 @@ public final class Win32WebView extends WebviewBase {
   }
 
   @Override
-  protected void dispatchImpl(Runnable r) {
+  protected synchronized void dispatchImpl(Runnable r) {
+    if (windowDestroyed || hwndMsg == null || hwndMsg.address() == 0) {
+      return;
+    }
     pending.add(r);
-    if (hwndMsg != null && hwndMsg.address() != 0) {
-      try {
-        final var _ = (int) Win32.PostMessageW.invokeExact(hwndMsg, Win32.WM_APP, 0L, 0L);
-      } catch (final Throwable t) {
-        throw new RuntimeException(t);
-      }
+    try {
+      final var _ = (int) Win32.PostMessageW.invokeExact(hwndMsg, Win32.WM_APP, 0L, 0L);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
     }
   }
 
@@ -614,8 +642,7 @@ public final class Win32WebView extends WebviewBase {
    * WndProc for the main (top-level) window. Handles:
    *
    * <ul>
-   *   <li>{@link Win32#WM_DESTROY}: decrements open-window count; posts {@code WM_QUIT} when the
-   *       last window is destroyed.
+   *   <li>{@link Win32#WM_DESTROY}: ends the message loop for this window.
    *   <li>{@link Win32#WM_CLOSE}: delegates to {@link #close()}.
    *   <li>{@link Win32#WM_SIZE}: resizes the widget child window to match the new client area.
    *   <li>{@link Win32#WM_ACTIVATE}: moves WebView2 focus to the controller on activation.
@@ -748,7 +775,7 @@ public final class Win32WebView extends WebviewBase {
       // WM_APP at depth 0.
       if (nestedPumpDepth == 0) {
         Runnable r;
-        while ((r = pending.poll()) != null) {
+        while (!windowDestroyed && (r = pending.poll()) != null) {
           // An exception escaping an upcall terminates the JVM, so a failing task only gets logged.
           try {
             r.run();
@@ -876,7 +903,7 @@ public final class Win32WebView extends WebviewBase {
    * is filled by offset rather than through a named layout, since it is written once and never
    * read back.
    */
-  private static void registerClass(
+  private void registerClass(
       Arena a, MemorySegment hInstance, String cls, MemorySegment proc) {
     final var wce = a.allocate(80);
     wce.set(JAVA_INT, 0, 80);
@@ -892,7 +919,11 @@ public final class Win32WebView extends WebviewBase {
     wce.set(ADDRESS, 64, a.allocateFrom(cls, StandardCharsets.UTF_16LE));
     wce.set(ADDRESS, 72, MemorySegment.NULL);
     try {
-      final var _ = (short) Win32.RegisterClassExW.invokeExact(wce);
+      final var atom = (short) Win32.RegisterClassExW.invokeExact(wce);
+      if (atom == 0) {
+        throw new IllegalStateException("RegisterClassExW failed for " + cls);
+      }
+      windowClasses.add(MemorySegment.ofAddress(Short.toUnsignedLong(atom)));
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
@@ -1251,12 +1282,12 @@ public final class Win32WebView extends WebviewBase {
   }
 
   private void applySettings(boolean debug) {
-    final var settings = webView2.getSettings();
-    if (settings == null) {
-      return;
+    try (var settings = webView2.getSettings()) {
+      if (settings != null) {
+        settings.putIsStatusBarEnabled(false);
+        settings.putAreDevToolsEnabled(debug);
+      }
     }
-    settings.putIsStatusBarEnabled(false);
-    settings.putAreDevToolsEnabled(debug);
   }
 
   private void applyTransparency() {

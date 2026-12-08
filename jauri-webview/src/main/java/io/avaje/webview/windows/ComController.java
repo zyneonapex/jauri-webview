@@ -87,6 +87,8 @@ final class ComController {
     try {
       final var _ = (int) close.invokeExact(ptr);
     } catch (final Throwable ignored) {
+    } finally {
+      Win32.release(ptr);
     }
   }
 

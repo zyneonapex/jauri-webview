@@ -3,7 +3,6 @@ package io.avaje.webview.windows;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
-import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -49,9 +48,6 @@ final class WindowsAssets {
 
   /** {@code ICoreWebView2Environment::CreateWebResourceResponse} */
   private static final int ENV_CREATE_WEB_RESOURCE_RESPONSE = 4;
-
-  /** {@code IUnknown::Release} */
-  private static final int RELEASE = 2;
 
   /** {@code SHCreateMemStream(const BYTE*, UINT) -> IStream*}, copies the bytes. */
   private static final MethodHandle SH_CREATE_MEM_STREAM =
@@ -109,7 +105,7 @@ final class WindowsAssets {
         }
         return new WebviewAssetRequest(method.isEmpty() ? "GET" : method, uri, path);
       } finally {
-        release(request);
+        Win32.release(request);
       }
     }
   }
@@ -154,10 +150,10 @@ final class WindowsAssets {
                       .invokeExact(args, response),
               "put_Response");
         } finally {
-          release(response);
+          Win32.release(response);
         }
       } finally {
-        release(stream);
+        Win32.release(stream);
       }
     }
   }
@@ -178,18 +174,6 @@ final class WindowsAssets {
       return string.reinterpret(Integer.MAX_VALUE).getString(0, StandardCharsets.UTF_16LE);
     } finally {
       Win32.coTaskMemFree(string);
-    }
-  }
-
-  private static void release(MemorySegment comObj) {
-    if (comObj == null || comObj.address() == 0) {
-      return;
-    }
-    try {
-      final var _ =
-          (long) Win32.resolve(comObj, RELEASE, FunctionDescriptor.of(JAVA_LONG, ADDRESS))
-              .invokeExact(comObj);
-    } catch (final Throwable ignored) {
     }
   }
 

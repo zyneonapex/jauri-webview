@@ -71,6 +71,10 @@ final class ComWebView2 {
     }
   }
 
+  void release() {
+    Win32.release(ptr);
+  }
+
   /**
    * Calls {@code ICoreWebView2::add_WebResourceRequested}.
    *

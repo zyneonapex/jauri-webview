@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -124,7 +125,7 @@ class AsyncAndAssetsIntegrationTest {
   }
 
   @Test
-  void dataDirectoryKeepsLocalStorage(@TempDir Path directory) {
+  void dataDirectoryKeepsLocalStorage(@TempDir Path directory) throws Exception {
     assumeTrue(Webview.assetsSupported());
     assumeTrue(!System.getProperty("os.name", "").toLowerCase().contains("mac"));
     final var report = new AtomicReference<String>();
@@ -140,12 +141,21 @@ class AsyncAndAssetsIntegrationTest {
               default -> null;
             };
 
+    final var existingBrowsers = webView2Children().toList();
     try (var w =
         Webview.builder()
             .enableDeveloperTools(true)
             .dataDirectory(directory)
             .assets("datatest", handler)
             .build()) {
+      // The private profile starts its own browser. Other tests may still have a browser exiting.
+      final var browserExit =
+          CompletableFuture.allOf(
+              webView2Children()
+                  .filter(browser -> !existingBrowsers.contains(browser))
+                  .flatMap(browser -> Stream.concat(Stream.of(browser), browser.descendants()))
+                  .map(ProcessHandle::onExit)
+                  .toArray(CompletableFuture<?>[]::new));
       w.bind(
           "report",
           args -> {
@@ -156,6 +166,8 @@ class AsyncAndAssetsIntegrationTest {
           });
       w.navigate(Webview.assetOrigin("datatest") + "/index.html");
       w.run();
+      // WebView2 releases the profile asynchronously. Wait before JUnit removes the temp directory.
+      browserExit.get(20, TimeUnit.SECONDS);
     }
     assertEquals("[\"v\"]", report.get());
     // WebKitGTK writes "storage" next to our "cache" folder, WebView2 its "EBWebView" folder.
@@ -166,6 +178,16 @@ class AsyncAndAssetsIntegrationTest {
     } catch (final java.io.IOException e) {
       throw new java.io.UncheckedIOException(e);
     }
+  }
+
+  private static Stream<ProcessHandle> webView2Children() {
+    if (!System.getProperty("os.name").startsWith("Windows")) {
+      return Stream.empty();
+    }
+    return ProcessHandle.current().children()
+        .filter(child -> child.info().command()
+            .map(command -> Path.of(command).getFileName().toString().equalsIgnoreCase("msedgewebview2.exe"))
+            .orElse(false));
   }
 
   @Test

@@ -8,7 +8,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandle;
 
 /** Typed wrapper around {@code ICoreWebView2Settings}. */
-final class ComWebView2Settings {
+final class ComWebView2Settings implements AutoCloseable {
 
   private final MemorySegment ptr;
   private final MethodHandle putIsStatusBarEnabled;
@@ -26,6 +26,11 @@ final class ComWebView2Settings {
         Win32.resolve(ptr, 10, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
     putAreDevToolsEnabled =
         Win32.resolve(ptr, 12, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+  }
+
+  @Override
+  public void close() {
+    Win32.release(ptr);
   }
 
   /**

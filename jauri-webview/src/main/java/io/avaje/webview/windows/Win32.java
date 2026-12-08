@@ -162,6 +162,9 @@ final class Win32 {
   static final MethodHandle RegisterClassExW =
       downcall(USER32, "RegisterClassExW", FunctionDescriptor.of(JAVA_SHORT, ADDRESS));
 
+  static final MethodHandle UnregisterClassW =
+      downcall(USER32, "UnregisterClassW", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+
   /**
    * {@code CreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight,
    * hWndParent, hMenu, hInstance, lpParam) -> HWND}
@@ -989,6 +992,19 @@ final class Win32 {
    */
   static MethodHandle resolve(MemorySegment comObj, int idx, FunctionDescriptor fd) {
     return Linker.nativeLinker().downcallHandle(vtableFn(comObj, idx), fd);
+  }
+
+  /** Drops an owned IUnknown reference. */
+  static void release(MemorySegment comObj) {
+    if (comObj.address() == 0) {
+      return;
+    }
+    try {
+      final var release = resolve(comObj, 2, FunctionDescriptor.of(JAVA_INT, ADDRESS));
+      final var _ = (int) release.invokeExact(comObj);
+    } catch (final Throwable ignored) {
+      // Best effort during native resource cleanup.
+    }
   }
 
   /**
