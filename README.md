@@ -42,7 +42,7 @@ sudo apt-get install libgtk-4-1 libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.36</version>
+    <version>0.37</version>
 </dependency>
 ```
 #### JVM flags
@@ -319,6 +319,24 @@ webview.run();
   set on the builder.
 - `Webview.assetsSupported()` tells whether the platform implements it (Linux, Windows and macOS
   do).
+
+## Browser Data and Developer Tools
+
+By default every jauri app shares one browser profile (`%APPDATA%\avaje-webview` on Windows,
+WebKit's default session on Linux). Give each app its own with `dataDirectory`:
+
+```java
+Webview webview = Webview.builder()
+    .dataDirectory(Path.of(appHome, ".cache"))  // local storage, cookies; caches in "cache"
+    .enableDeveloperTools(true)
+    .build();
+
+webview.openDevTools(); // opens the Web Inspector in its own window
+```
+
+- `dataDirectory` applies to Windows and Linux; macOS keeps the data in the app's WebKit container.
+- `openDevTools()` needs `enableDeveloperTools(true)`. On macOS it uses WebKit's private inspector
+  API and does nothing where that isn't available.
 
 ## Multiple Windows
 

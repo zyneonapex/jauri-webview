@@ -270,6 +270,48 @@ public final class CocoaWebView extends WebviewBase {
     return nsWindow != null ? nsWindow : MemorySegment.NULL;
   }
 
+  /**
+   * WKWebView has no public API for this, so it goes through the private {@code _inspector}
+   * ({@code WKWebView}) and {@code show} ({@code _WKInspector}), both checked with {@code
+   * respondsToSelector:} first. Missing on some macOS versions, then nothing happens.
+   */
+  @Override
+  protected void openDevToolsImpl() {
+    if (closed || wkWebView == null) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      final var inspectorSel = sel(a, "_inspector");
+      if (!respondsTo(a, wkWebView, inspectorSel)) {
+        return;
+      }
+      final var inspector = send0(wkWebView, inspectorSel);
+      final var showSel = sel(a, "show");
+      if (inspector.address() != 0 && respondsTo(a, inspector, showSel)) {
+        sendVoid0(inspector, showSel);
+      }
+    }
+  }
+
+  private static boolean respondsTo(Arena a, MemorySegment receiver, MemorySegment selector) {
+    try {
+      final var responds =
+          (byte)
+              Linker.nativeLinker()
+                  .downcallHandle(
+                      MSG_SEND_ADDR,
+                      FunctionDescriptor.of(
+                          ValueLayout.JAVA_BYTE,
+                          ValueLayout.ADDRESS,
+                          ValueLayout.ADDRESS,
+                          ValueLayout.ADDRESS))
+                  .invokeExact(receiver, sel(a, "respondsToSelector:"), selector);
+      return responds != 0;
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
   /** The builder hands the app scheme to the constructor, so it is already installed here. */
   @Override
   protected void registerAssets(String scheme, WebviewAssetHandler handler) {

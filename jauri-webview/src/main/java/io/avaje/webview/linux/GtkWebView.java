@@ -72,6 +72,7 @@ public final class GtkWebView extends WebviewBase {
 
   private final ConcurrentLinkedQueue<Runnable> pendingDispatches = new ConcurrentLinkedQueue<>();
   private final int initialWidth;
+  private final Path dataDirectory; // null for WebKit's default network session
   private final int initialHeight;
 
   public GtkWebView(
@@ -83,8 +84,10 @@ public final class GtkWebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
+      boolean moveParentWithChild,
+      Path dataDirectory) {
     super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+    this.dataDirectory = dataDirectory;
     this.initialWidth = width;
     this.initialHeight = height;
     openWindows.incrementAndGet();
@@ -173,6 +176,13 @@ public final class GtkWebView extends WebviewBase {
     pendingArenaClose.add(callbackArena);
     if (parentWindow.address() != 0L) {
       Gtk4.gtkWidgetSetSensitive(parentWindow, true);
+    }
+  }
+
+  @Override
+  protected void openDevToolsImpl() {
+    if (!closed && webView != null && webView.address() != 0L) {
+      LinuxExtras.showInspector(webView);
     }
   }
 
@@ -537,7 +547,10 @@ public final class GtkWebView extends WebviewBase {
       Gtk4.gtkWidgetSetSensitive(parentWindow, false);
     }
 
-    webView = WebKit6.webkitWebViewNew();
+    webView =
+        dataDirectory == null
+            ? WebKit6.webkitWebViewNew()
+            : LinuxExtras.webViewWithDataDirectory(dataDirectory);
     // webkit_web_view_new() hands back a floating reference. Sinking it clears the floating flag
     // and leaves a normal +1 ref owned by us.
     GLib.gObjectRefSink(webView);

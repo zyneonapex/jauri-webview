@@ -7,7 +7,7 @@
 	<parent>
 		<groupId>com.zyneonstudios.apex</groupId>
 		<artifactId>jauri-webview-parent</artifactId>
-		<version>0.36</version>
+		<version>0.37</version>
 	</parent>
 
 	<artifactId>jauri-webview</artifactId>

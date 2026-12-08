@@ -27,6 +27,7 @@ final class WebviewBuilder implements Builder {
   private boolean transparent;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
   private String assetScheme;
+  private java.nio.file.Path dataDirectory;
   private WebviewAssetHandler assetHandler;
 
   WebviewBuilder() {}
@@ -160,8 +161,15 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder dataDirectory(java.nio.file.Path directory) {
+    this.dataDirectory = directory == null ? null : directory.toAbsolutePath().normalize();
+    return this;
+  }
+
+  @Override
   public Webview build() {
     final WebviewBase view = createForPlatform();
+    view.developerTools = enableDeveloperTools;
     if (assetHandler != null) {
       view.registerAssets(assetScheme, assetHandler);
     }
@@ -208,7 +216,8 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          dataDirectory);
     }
     if (os.contains("mac")) {
       return new CocoaWebView(
@@ -234,7 +243,8 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          dataDirectory);
     }
     throw new UnsupportedOperationException(
         "Unsupported platform: " + System.getProperty("os.name"));

@@ -26,6 +26,7 @@ final class ComWebView2 {
   private final MethodHandle executeScript;
   private final MethodHandle addWebResourceRequested;
   private final MethodHandle addWebResourceRequestedFilter;
+  private final MethodHandle openDevToolsWindow;
 
   /**
    * Binds all vtable method handles eagerly from the given {@code ICoreWebView2} COM pointer.
@@ -58,6 +59,16 @@ final class ComWebView2 {
         Win32.resolve(ptr, 55, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     addWebResourceRequestedFilter =
         Win32.resolve(ptr, 57, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+    openDevToolsWindow = Win32.resolve(ptr, 51, FunctionDescriptor.of(JAVA_INT, ADDRESS));
+  }
+
+  /** Calls {@code ICoreWebView2::OpenDevToolsWindow}. */
+  void openDevToolsWindow() {
+    try {
+      final var _ = (int) openDevToolsWindow.invokeExact(ptr);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
   }
 
   /**

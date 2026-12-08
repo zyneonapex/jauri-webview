@@ -106,6 +106,9 @@ public abstract sealed class WebviewBase implements Webview
   private int bindScriptIdx = -1;
   private final Map<String, BindCallback> bindings = new ConcurrentHashMap<>();
 
+  /** {@code true} if the builder enabled the developer tools, set right after construction. */
+  volatile boolean developerTools;
+
   /**
    * Injects the JS bridge init script and sets up console redirection. Call once the user-content
    * manager is configured.
@@ -259,6 +262,18 @@ public abstract sealed class WebviewBase implements Webview
               "if (window.__webview__) { window.__webview__.onUnbind(" + jsonEscape(name) + "); }");
         });
   }
+
+  @Override
+  public void openDevTools() {
+    if (!developerTools) {
+      log.log(WARNING, "openDevTools() needs enableDeveloperTools(true)");
+      return;
+    }
+    dispatchImpl(this::openDevToolsImpl);
+  }
+
+  /** Opens the developer tools window, on the UI thread. */
+  protected abstract void openDevToolsImpl();
 
   @Override
   public void dispatch(@NonNull Runnable handler) {

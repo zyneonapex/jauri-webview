@@ -200,6 +200,14 @@ public interface Webview extends Closeable, Runnable {
   void dispatch(@NonNull Runnable handler);
 
   /**
+   * Opens the developer tools (Web Inspector) of this webview in their own window. Only works if
+   * the webview was built with {@link Builder#enableDeveloperTools(boolean)}, otherwise nothing
+   * happens. On macOS it uses WebKit's inspector of {@code WKWebView} and does nothing where that
+   * isn't available.
+   */
+  void openDevTools();
+
+  /**
    * Starts the webview event loop.
    *
    * <p>Blocks until the window closes or {@link #close()} is called, unless the webview is
@@ -530,6 +538,18 @@ public interface Webview extends Closeable, Runnable {
      * @throws UnsupportedOperationException if {@link Webview#assetsSupported()} is {@code false}
      */
     Builder assets(String scheme, WebviewAssetHandler handler);
+
+    /**
+     * Keeps the browser data (local storage, cookies, caches) of the webview in this folder
+     * instead of the shared default, so every app has its own. Applies to Windows (WebView2 user
+     * data folder) and Linux (WebKitGTK network session: data in the folder, caches in its {@code
+     * cache} subfolder); macOS always keeps the data in the app's own WebKit container. Windows
+     * that use the same folder share their data.
+     *
+     * @param directory the folder, created if missing
+     * @return this builder
+     */
+    Builder dataDirectory(java.nio.file.Path directory);
 
     /**
      * Builds the Webview.

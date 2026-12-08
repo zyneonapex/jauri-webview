@@ -126,6 +126,9 @@ public final class Win32WebView extends WebviewBase {
   /** {@code ICoreWebView2Environment*}, kept (AddRef) for {@code CreateWebResourceResponse}. */
   private volatile MemorySegment environment = MemorySegment.NULL;
 
+  /** The WebView2 user data folder from the builder, {@code null} for the shared default. */
+  private final Path dataDirectory;
+
   /** The handler of the app scheme, {@code null} without one. */
   private volatile WebviewAssetHandler assetHandler;
 
@@ -183,8 +186,10 @@ public final class Win32WebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
+      boolean moveParentWithChild,
+      Path dataDirectory) {
     super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+    this.dataDirectory = dataDirectory;
     Win32.coInitialize();
     Win32.enablePerMonitorDpiAwareness();
     buildWndProcStubs();
@@ -330,6 +335,13 @@ public final class Win32WebView extends WebviewBase {
   @Override
   protected void navigateImpl(String url) {
     webView2.navigate(url);
+  }
+
+  @Override
+  protected void openDevToolsImpl() {
+    if (webView2 != null && !closed) {
+      webView2.openDevToolsWindow();
+    }
   }
 
   @Override
@@ -890,11 +902,17 @@ public final class Win32WebView extends WebviewBase {
     debugMode = debug;
     combinedHandler = buildCombinedHandler();
     try {
-      var userData = System.getenv("APPDATA");
-      if (userData == null) {
-        userData = System.getProperty("user.home");
+      String userData;
+      if (dataDirectory != null) {
+        java.nio.file.Files.createDirectories(dataDirectory);
+        userData = dataDirectory.toString();
+      } else {
+        userData = System.getenv("APPDATA");
+        if (userData == null) {
+          userData = System.getProperty("user.home");
+        }
+        userData += "\\avaje-webview";
       }
-      userData += "\\avaje-webview";
       int hr;
       if (USE_LOADER_DLL) {
         try (var a = Arena.ofConfined()) {

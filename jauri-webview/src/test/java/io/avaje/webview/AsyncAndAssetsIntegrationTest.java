@@ -2,9 +2,12 @@ package io.avaje.webview;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -12,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class AsyncAndAssetsIntegrationTest {
@@ -117,6 +121,51 @@ class AsyncAndAssetsIntegrationTest {
             : "true";
     assertEquals(
         "[\"" + origin + "\"," + secure + ",false,\"\\u00fc\",404,\"7px\"]", report.get());
+  }
+
+  @Test
+  void dataDirectoryKeepsLocalStorage(@TempDir Path directory) {
+    assumeTrue(Webview.assetsSupported());
+    assumeTrue(!System.getProperty("os.name", "").toLowerCase().contains("mac"));
+    final var report = new AtomicReference<String>();
+    final WebviewAssetHandler handler =
+        request ->
+            switch (request.path()) {
+              case "/index.html" ->
+                  WebviewAsset.ok("text/html", bytes("<script src=\"/app.js\"></script>"));
+              case "/app.js" ->
+                  WebviewAsset.ok(
+                      "text/javascript",
+                      bytes("localStorage.setItem('k', 'v'); window.report(localStorage.getItem('k'));"));
+              default -> null;
+            };
+
+    try (var w =
+        Webview.builder()
+            .enableDeveloperTools(true)
+            .dataDirectory(directory)
+            .assets("datatest", handler)
+            .build()) {
+      w.bind(
+          "report",
+          args -> {
+            report.set(args);
+            w.openDevTools();
+            w.dispatch(w::close);
+            return "null";
+          });
+      w.navigate(Webview.assetOrigin("datatest") + "/index.html");
+      w.run();
+    }
+    assertEquals("[\"v\"]", report.get());
+    // WebKitGTK writes "storage" next to our "cache" folder, WebView2 its "EBWebView" folder.
+    try (var files = Files.list(directory)) {
+      assertTrue(
+          files.anyMatch(p -> !p.getFileName().toString().equals("cache")),
+          "no browser data in the data directory");
+    } catch (final java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
   }
 
   @Test
