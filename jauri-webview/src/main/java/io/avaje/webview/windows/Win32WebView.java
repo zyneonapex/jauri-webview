@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
 
 import io.avaje.webview.Webview;
+import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
 
 /**
@@ -121,6 +122,12 @@ public final class Win32WebView extends WebviewBase {
 
   private volatile ComController controller;
   private volatile ComWebView2 webView2;
+
+  /** {@code ICoreWebView2Environment*}, kept (AddRef) for {@code CreateWebResourceResponse}. */
+  private volatile MemorySegment environment = MemorySegment.NULL;
+
+  /** The handler of the app scheme, {@code null} without one. */
+  private volatile WebviewAssetHandler assetHandler;
 
   /**
    * Tells the init pump in {@link #embedWebView2} to stop. Set by {@code doInitTasks} or by any
@@ -233,6 +240,16 @@ public final class Win32WebView extends WebviewBase {
     if (controller != null) {
       controller.close();
     }
+    assetHandler = null;
+    final var env = environment;
+    environment = MemorySegment.NULL;
+    if (env.address() != 0) {
+      try {
+        final var _ =
+            (long) Win32.resolve(env, 2, FunctionDescriptor.of(JAVA_LONG, ADDRESS)).invokeExact(env);
+      } catch (final Throwable ignored) {
+      }
+    }
     if (hwnd != null && hwnd.address() != 0) {
       try {
         final var _ = (int) Win32.DestroyWindow.invokeExact(hwnd);
@@ -248,6 +265,66 @@ public final class Win32WebView extends WebviewBase {
   @Override
   public MemorySegment nativeWindowPointer() {
     return hwnd != null ? hwnd : MemorySegment.NULL;
+  }
+
+  /**
+   * Serves the app scheme from the virtual host {@code https://<scheme>.localhost}, see {@link
+   * WindowsAssets}. Queued like every other UI task, so it is in place before the first navigation
+   * the builder queues after it.
+   */
+  @Override
+  protected void registerAssets(String scheme, WebviewAssetHandler handler) {
+    dispatchImpl(
+        () -> {
+          if (webView2 == null || environment.address() == 0) {
+            throw new IllegalStateException("WebView2 is not initialized");
+          }
+          assetHandler = handler;
+          try {
+            final var mh =
+                MethodHandles.lookup()
+                    .findVirtual(
+                        Win32WebView.class,
+                        "onWebResourceRequested",
+                        MethodType.methodType(
+                            int.class,
+                            MemorySegment.class,
+                            MemorySegment.class,
+                            MemorySegment.class))
+                    .bindTo(this);
+            final var hr =
+                webView2.addWebResourceRequested(
+                    buildComObject(
+                        Linker.nativeLinker()
+                            .upcallStub(
+                                mh,
+                                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS),
+                                arenaStubs)));
+            if (hr != 0) {
+              throw new IllegalStateException(
+                  "add_WebResourceRequested failed: 0x" + Integer.toHexString(hr));
+            }
+          } catch (final ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+          }
+          final var filterHr =
+              webView2.addWebResourceRequestedFilter(
+                  "https://" + scheme + ".localhost/*", WindowsAssets.WEB_RESOURCE_CONTEXT_ALL);
+          if (filterHr != 0) {
+            throw new IllegalStateException(
+                "AddWebResourceRequestedFilter failed: 0x" + Integer.toHexString(filterHr));
+          }
+        });
+  }
+
+  /** {@code ICoreWebView2WebResourceRequestedEventHandler::Invoke} for the app scheme. */
+  @SuppressWarnings("unused")
+  public int onWebResourceRequested(MemorySegment self, MemorySegment sender, MemorySegment args) {
+    final var handler = assetHandler;
+    if (handler != null && !closed) {
+      WindowsAssets.respond(environment, args, handler);
+    }
+    return 0;
   }
 
   @Override
@@ -659,7 +736,15 @@ public final class Win32WebView extends WebviewBase {
       // WM_APP at depth 0.
       if (nestedPumpDepth == 0) {
         Runnable r;
-        while ((r = pending.poll()) != null) r.run();
+        while ((r = pending.poll()) != null) {
+          // An exception escaping an upcall terminates the JVM, so a failing task only gets logged.
+          try {
+            r.run();
+          } catch (final Throwable t) {
+            System.getLogger("io.avaje.webview")
+                .log(System.Logger.Level.ERROR, "UI task failed", t);
+          }
+        }
       }
       return 0;
     }
@@ -886,6 +971,9 @@ public final class Win32WebView extends WebviewBase {
       webviewReady = true;
       return hr;
     }
+    // Kept for CreateWebResourceResponse; WebView2 drops its own reference after this callback.
+    nativeAddRef(env);
+    environment = env;
     // The same object serves as the ctrl handler: QI hands back self for whatever interface
     // WebView2 asks about, including ICoreWebView2CreateCoreWebView2ControllerCompletedHandler.
     ctrlPhase = true;

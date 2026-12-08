@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.avaje.webview.Webview;
+import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
 
 /**
@@ -160,6 +161,7 @@ public final class GtkWebView extends WebviewBase {
       Gtk4.gtkWindowDestroy(window);
     }
     if (webView != null && webView.address() != 0L) {
+      LinuxAssets.unregister(webView);
       // Balances the g_object_ref_sink in initWindowAndWebView. gtk_window_set_child() doesn't
       // take ownership, it holds its own ref through the widget hierarchy, which gtk_window_destroy
       // releases. The ref from the sink is ours, and without this the WebKitWebView leaks.
@@ -172,6 +174,11 @@ public final class GtkWebView extends WebviewBase {
     if (parentWindow.address() != 0L) {
       Gtk4.gtkWidgetSetSensitive(parentWindow, true);
     }
+  }
+
+  @Override
+  protected void registerAssets(String scheme, WebviewAssetHandler handler) {
+    dispatchImpl(() -> LinuxAssets.register(webView, scheme, handler));
   }
 
   @Override

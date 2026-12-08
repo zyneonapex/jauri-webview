@@ -26,6 +26,8 @@ final class WebviewBuilder implements Builder {
   private boolean moveParentWithChild;
   private boolean transparent;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
+  private String assetScheme;
+  private WebviewAssetHandler assetHandler;
 
   WebviewBuilder() {}
 
@@ -147,8 +149,22 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder assets(String scheme, WebviewAssetHandler handler) {
+    final var checked = WebviewUtil.checkScheme(scheme);
+    if (!WebviewUtil.assetsSupported()) {
+      throw new UnsupportedOperationException("App schemes are not supported on this platform");
+    }
+    this.assetScheme = checked;
+    this.assetHandler = java.util.Objects.requireNonNull(handler, "handler");
+    return this;
+  }
+
+  @Override
   public Webview build() {
     final WebviewBase view = createForPlatform();
+    if (assetHandler != null) {
+      view.registerAssets(assetScheme, assetHandler);
+    }
     if (title != null) {
       view.setTitle(title);
     }
@@ -204,7 +220,9 @@ final class WebviewBuilder implements Builder {
           outline,
           transparent,
           parent,
-          moveParentWithChild);
+          moveParentWithChild,
+          assetScheme,
+          assetHandler);
     }
     if (os.contains("linux")) {
       return new GtkWebView(

@@ -216,7 +216,27 @@ public abstract sealed class WebviewBase implements Webview
 
   @Override
   public void bind(@NonNull String name, @NonNull WebviewBinding handler) {
-    bindings.put(name, adapt(handler));
+    register(name, adapt(handler));
+  }
+
+  @Override
+  public void bindAsync(@NonNull String name, @NonNull AsyncWebviewBinding handler) {
+    register(name, adaptAsync(handler));
+  }
+
+  /**
+   * Registers an app scheme before the first navigation. Only called by the builder, and only on
+   * platforms where {@link WebviewUtil#assetsSupported()} is {@code true}.
+   *
+   * @param scheme the validated scheme name
+   * @param handler the handler of its requests
+   */
+  protected void registerAssets(String scheme, WebviewAssetHandler handler) {
+    throw new UnsupportedOperationException("App schemes are not supported on this platform");
+  }
+
+  private void register(String name, BindCallback callback) {
+    bindings.put(name, callback);
     dispatchImpl(
         () -> {
           rebuildBindScript();
@@ -365,7 +385,7 @@ public abstract sealed class WebviewBase implements Webview
    * @param status 0 for success, anything else for failure
    * @param result JSON result, or the error message when status is non-zero
    */
-  void returnResult(String id, int status, String result) {
+  void returnResult(String id, int status, @Nullable String result) {
     final var escaped = result == null || result.isEmpty() ? "undefined" : jsonEscape(result);
     final var js =
         "window.__webview__.onReply(" + jsonEscape(id) + ", " + status + ", " + escaped + ")";
@@ -428,14 +448,62 @@ public abstract sealed class WebviewBase implements Webview
   private BindCallback adapt(WebviewBinding wb) {
     return (id, req) -> {
       try {
-        final var result = wb.apply(WebviewUtil.forceSafeChars(req));
-        returnResult(id, 0, result == null ? "null" : WebviewUtil.forceSafeChars(result));
+        resolve(id, wb.apply(WebviewUtil.forceSafeChars(req)));
       } catch (final Throwable e) {
-        final var stack = WebviewUtil.getExceptionStack(e);
-        log.log(ERROR, stack);
-        returnResult(id, 1, "\"" + WebviewUtil.jsonEscape(stack) + "\"");
+        reject(id, e);
       }
     };
+  }
+
+  /**
+   * Adapt an AsyncWebviewBinding to a BindCallback. The handler starts on the UI thread, the
+   * Promise settles whenever its stage completes.
+   */
+  private BindCallback adaptAsync(AsyncWebviewBinding wb) {
+    return (id, req) -> {
+      final CompletionStage<String> stage;
+      try {
+        stage = wb.apply(WebviewUtil.forceSafeChars(req));
+      } catch (final Throwable e) {
+        reject(id, e);
+        return;
+      }
+      if (stage == null) {
+        resolve(id, null);
+        return;
+      }
+      stage.whenComplete(
+          (result, error) -> {
+            if (error != null) {
+              reject(id, error);
+            } else {
+              resolve(id, result);
+            }
+          });
+    };
+  }
+
+  private void resolve(String id, @Nullable String result) {
+    returnResult(id, 0, result == null ? "null" : WebviewUtil.forceSafeChars(result));
+  }
+
+  /**
+   * Rejects a call: with the JSON of a {@link WebviewBindingException}, otherwise with the logged
+   * stack trace.
+   */
+  private void reject(String id, Throwable error) {
+    var cause = error;
+    while ((cause instanceof CompletionException || cause instanceof ExecutionException)
+        && cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    if (cause instanceof final WebviewBindingException rejection) {
+      returnResult(id, 1, WebviewUtil.forceSafeChars(rejection.json()));
+      return;
+    }
+    final var stack = WebviewUtil.getExceptionStack(cause);
+    log.log(ERROR, stack);
+    returnResult(id, 1, "\"" + WebviewUtil.jsonEscape(stack) + "\"");
   }
 
   private static String wrapInitScript(String script, boolean allowNestedAccess) {
@@ -517,6 +585,10 @@ public abstract sealed class WebviewBase implements Webview
             };
             Webview_.prototype.onReply = function(id, status, result) {
               var promise = _promises[id];
+              if (!promise) {
+                return;
+              }
+              delete _promises[id];
               if (result !== undefined) {
                 try {
                   result = JSON.parse(result);

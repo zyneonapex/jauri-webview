@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.avaje.webview.Webview;
+import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
 
 /**
@@ -152,6 +153,11 @@ public final class CocoaWebView extends WebviewBase {
 
   private volatile MemorySegment nsWindow; // NSWindow*
   private volatile MemorySegment wkWebView; // WKWebView*
+
+  // App scheme: has to be on the WKWebViewConfiguration before the WKWebView exists.
+  private final String assetScheme;
+  private final WebviewAssetHandler assetHandler;
+  private volatile MemorySegment schemeHandler; // JauriURLSchemeHandler instance, or null
   private volatile MemorySegment ucController; // WKUserContentController*
 
   /** Intercepts clicks intended for the parent and redirects them into a flash of this window */
@@ -183,8 +189,12 @@ public final class CocoaWebView extends WebviewBase {
       boolean outline,
       boolean transparent,
       MemorySegment parentWindow,
-      boolean moveParentWithChild) {
+      boolean moveParentWithChild,
+      String assetScheme,
+      WebviewAssetHandler assetHandler) {
     super(redirectConsole, borderless, outline, transparent, parentWindow, moveParentWithChild);
+    this.assetScheme = assetScheme;
+    this.assetHandler = assetHandler;
     openWindows.incrementAndGet();
     buildDrainStub();
 
@@ -245,6 +255,7 @@ public final class CocoaWebView extends WebviewBase {
       return;
     }
     closed = true;
+    MacAssets.unregister(schemeHandler);
     dispatchImpl(
         () -> {
           try (var a = Arena.ofConfined()) {
@@ -257,6 +268,14 @@ public final class CocoaWebView extends WebviewBase {
   @Override
   public MemorySegment nativeWindowPointer() {
     return nsWindow != null ? nsWindow : MemorySegment.NULL;
+  }
+
+  /** The builder hands the app scheme to the constructor, so it is already installed here. */
+  @Override
+  protected void registerAssets(String scheme, WebviewAssetHandler handler) {
+    if (!scheme.equals(assetScheme) || handler != assetHandler) {
+      throw new IllegalStateException("App schemes can only be set while building a CocoaWebView");
+    }
   }
 
   @Override
@@ -747,6 +766,10 @@ public final class CocoaWebView extends WebviewBase {
       final var config = send0(send0(WKConfig, sel(a, "alloc")), sel(a, "init"));
 
       ucController = send0(config, sel(a, "userContentController"));
+
+      if (assetHandler != null) {
+        schemeHandler = MacAssets.install(config, assetScheme, assetHandler);
+      }
 
       // Synthetic WKScriptMessageHandler, so JS can call postMessage().
       final var handler = createScriptHandler(a);

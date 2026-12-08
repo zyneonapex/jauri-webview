@@ -24,6 +24,8 @@ final class ComWebView2 {
   private final MethodHandle addScriptOnDoc;
   private final MethodHandle removeScript;
   private final MethodHandle executeScript;
+  private final MethodHandle addWebResourceRequested;
+  private final MethodHandle addWebResourceRequestedFilter;
 
   /**
    * Binds all vtable method handles eagerly from the given {@code ICoreWebView2} COM pointer.
@@ -52,6 +54,42 @@ final class ComWebView2 {
         Win32.resolve(ptr, 29, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     addWebMessageRcvd =
         Win32.resolve(ptr, 34, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addWebResourceRequested =
+        Win32.resolve(ptr, 55, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addWebResourceRequestedFilter =
+        Win32.resolve(ptr, 57, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::add_WebResourceRequested}.
+   *
+   * @param handler COM object implementing {@code ICoreWebView2WebResourceRequestedEventHandler}
+   * @return HRESULT from the COM call
+   */
+  int addWebResourceRequested(MemorySegment handler) {
+    try (var a = Arena.ofConfined()) {
+      final var pToken = a.allocate(JAVA_LONG);
+      return (int) addWebResourceRequested.invokeExact(ptr, handler, pToken);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::AddWebResourceRequestedFilter}.
+   *
+   * @param uri URI pattern with {@code *} wildcards, e.g. {@code https://app.localhost/*}
+   * @param context a {@code COREWEBVIEW2_WEB_RESOURCE_CONTEXT}, 0 for all resources
+   * @return HRESULT from the COM call
+   */
+  int addWebResourceRequestedFilter(String uri, int context) {
+    try (var a = Arena.ofConfined()) {
+      return (int)
+          addWebResourceRequestedFilter.invokeExact(
+              ptr, a.allocateFrom(uri, StandardCharsets.UTF_16LE), context);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
   }
 
   /**

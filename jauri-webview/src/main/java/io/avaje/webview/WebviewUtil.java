@@ -26,6 +26,34 @@ import module org.jspecify;
 
 final class WebviewUtil {
 
+  private static final Pattern SCHEME = Pattern.compile("[a-z][a-z0-9-]{0,31}");
+
+  private static final Set<String> RESERVED_SCHEMES =
+      Set.of(
+          "http", "https", "file", "ftp", "ws", "wss", "data", "blob", "about", "javascript",
+          "mailto", "resource", "chrome", "edge", "view-source", "webkit", "applewebdata");
+
+  /** App schemes work where the platform webview implements {@code registerAssets}. */
+  static boolean assetsSupported() {
+    final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    return os.contains("linux") || os.contains("win") || os.contains("mac");
+  }
+
+  static String assetOrigin(String scheme) {
+    final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    if (os.contains("win")) {
+      return "https://" + scheme + ".localhost";
+    }
+    return scheme + "://localhost";
+  }
+
+  static String checkScheme(String scheme) {
+    if (scheme == null || !SCHEME.matcher(scheme).matches() || RESERVED_SCHEMES.contains(scheme)) {
+      throw new IllegalArgumentException("Invalid app scheme: " + scheme);
+    }
+    return scheme;
+  }
+
   static String getExceptionStack(@NonNull Throwable e) {
     final var sw = new StringWriter();
     final var pw = new PrintWriter(sw);

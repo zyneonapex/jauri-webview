@@ -42,7 +42,7 @@ sudo apt-get install libgtk-4-1 libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.34</version>
+    <version>0.36</version>
 </dependency>
 ```
 #### JVM flags
@@ -262,6 +262,63 @@ webview.bind("fetchUser", (String jsonArgs) -> {
 webview.eval("getUser();");
 webview.run();
 ```
+
+### Asynchronous Bindings
+
+`bind` runs on the UI thread, so a slow callback freezes the window. `bindAsync` returns a
+`CompletionStage` instead: start the work elsewhere and the JavaScript Promise settles when the
+stage completes, from any thread.
+
+```java
+ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
+webview.bindAsync("loadReport", jsonArgs ->
+    CompletableFuture.supplyAsync(() -> reportService.loadJson(jsonArgs), executor));
+```
+
+To reject the Promise with a value of your choice instead of a stack trace, throw (or complete the
+stage with) a `WebviewBindingException`:
+
+```java
+throw new WebviewBindingException("{\"status\":404,\"message\":\"Not found\"}");
+```
+
+```js
+try {
+  await window.loadReport(42);
+} catch (error) {
+  console.log(error.status, error.message);
+}
+```
+
+## App Scheme (no HTTP server)
+
+Serve your frontend straight from Java, like `tauri://` in Tauri, without opening a port:
+
+```java
+Webview webview = Webview.builder()
+    .assets("app", request -> {
+        byte[] body = loadFromClasspath("static" + request.path());
+        return body == null ? null : WebviewAsset.ok(mimeType(request.path()), body);
+    })
+    .build();
+
+webview.navigate(Webview.assetOrigin("app") + "/index.html");
+webview.run();
+```
+
+- `Webview.assetOrigin("app")` is `app://localhost` on Linux and macOS and `https://app.localhost` on
+  Windows.
+- Pages of the scheme are a secure context; `fetch` with relative URLs works, and response headers
+  such as `Content-Security-Policy` apply.
+- The handler runs on the UI thread; return `null` for `404`.
+- Windows serves the scheme as the virtual host `https://<scheme>.localhost` through WebView2's
+  `WebResourceRequested` event, because WebView2 only accepts real custom schemes when the
+  environment is created.
+- macOS registers a `WKURLSchemeHandler` on the configuration, which is why schemes can only be
+  set on the builder.
+- `Webview.assetsSupported()` tells whether the platform implements it (Linux, Windows and macOS
+  do).
 
 ## Multiple Windows
 

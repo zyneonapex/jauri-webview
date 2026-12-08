@@ -42,6 +42,28 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
+   * Tells whether {@link Builder#assets(String, WebviewAssetHandler)} works on this platform.
+   * Without it, serve the pages another way, for example from a local HTTP server.
+   *
+   * @return {@code true} if app schemes are supported
+   */
+  static boolean assetsSupported() {
+    return WebviewUtil.assetsSupported();
+  }
+
+  /**
+   * Returns the origin under which the pages of an app scheme load on this platform: {@code
+   * <scheme>://localhost} on Linux and macOS, {@code https://<scheme>.localhost} on Windows, where
+   * WebView2 serves the scheme through an intercepted virtual host.
+   *
+   * @param scheme the scheme passed to {@link Builder#assets(String, WebviewAssetHandler)}
+   * @return the origin without trailing slash, for example {@code app://localhost}
+   */
+  static String assetOrigin(String scheme) {
+    return WebviewUtil.assetOrigin(WebviewUtil.checkScheme(scheme));
+  }
+
+  /**
    * Returns the native window handle/pointer.
    *
    * <p>Direct access to native memory. Only worth reaching for when integrating with another
@@ -142,6 +164,24 @@ public interface Webview extends Closeable, Runnable {
    *     window.load}.
    */
   void bind(@NonNull String name, @NonNull WebviewBinding handler);
+
+  /**
+   * Binds an asynchronous Java callback to a global JavaScript function.
+   *
+   * <p>Unlike {@link #bind(String, WebviewBinding)} the handler doesn't have to produce the
+   * result on the UI thread: it returns a {@link java.util.concurrent.CompletionStage}, and the
+   * {@code Promise} in the page settles when that stage completes, from any thread. Long-running
+   * work therefore never blocks the window.
+   *
+   * <pre>{@code
+   * webview.bindAsync("loadData", args ->
+   *     CompletableFuture.supplyAsync(() -> repository.loadJson(args), executor));
+   * }</pre>
+   *
+   * @param name the name of the function on the JavaScript {@code window} object
+   * @param handler the callback, started on the UI thread
+   */
+  void bindAsync(@NonNull String name, @NonNull AsyncWebviewBinding handler);
 
   /**
    * Removes a previously bound JavaScript function.
@@ -474,6 +514,22 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder transparent(boolean transparent);
+
+    /**
+     * Serves pages and files of an app scheme from Java instead of an HTTP server, like {@code
+     * tauri://} in Tauri. Load them from {@link Webview#assetOrigin(String)}, for example {@code
+     * navigate(Webview.assetOrigin("app") + "/index.html")}. Pages of the scheme count as a secure
+     * context, and the response headers (for example a Content Security Policy) apply.
+     *
+     * @param scheme the scheme, lower-case letters, digits and {@code -}, starting with a letter
+     *     (it is also a host name on Windows); not a scheme the browser already handles such as
+     *     {@code http}
+     * @param handler answers the requests on the UI thread
+     * @return this builder
+     * @throws IllegalArgumentException if the scheme is invalid or reserved
+     * @throws UnsupportedOperationException if {@link Webview#assetsSupported()} is {@code false}
+     */
+    Builder assets(String scheme, WebviewAssetHandler handler);
 
     /**
      * Builds the Webview.

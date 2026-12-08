@@ -1,0 +1,132 @@
+package io.avaje.webview;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+@Timeout(value = 30, unit = TimeUnit.SECONDS)
+class AsyncAndAssetsIntegrationTest {
+
+  @Test
+  void asyncBindingResolvesAndRejects() {
+    final var report = new AtomicReference<String>();
+
+    try (var w = Webview.builder().build()) {
+      w.bindAsync(
+          "slow",
+          args ->
+              CompletableFuture.supplyAsync(
+                  () -> {
+                    try {
+                      Thread.sleep(50);
+                    } catch (final InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                    return args;
+                  },
+                  r -> Thread.ofVirtual().start(r)));
+      w.bindAsync(
+          "refuse",
+          _ ->
+              CompletableFuture.failedFuture(
+                  new WebviewBindingException("{\"status\":404,\"message\":\"nope\"}")));
+      w.bind(
+          "report",
+          args -> {
+            report.set(args);
+            w.dispatch(w::close);
+            return "null";
+          });
+      w.setHTML(
+          """
+          <script>
+          (async () => {
+            const echoed = await window.slow(1, "ä");
+            let rejected;
+            try { await window.refuse(); } catch (e) { rejected = e; }
+            window.report(echoed, rejected);
+          })();
+          </script>""");
+      w.run();
+    }
+    assertEquals("[[1,\"\\u00e4\"],{\"status\":404,\"message\":\"nope\"}]", report.get());
+  }
+
+  @Test
+  void appSchemeServesPagesWithHeaders() {
+    assumeTrue(Webview.assetsSupported());
+    final var report = new AtomicReference<String>();
+    final var csp = Map.of("Content-Security-Policy", "default-src 'self'; script-src 'self'");
+    final WebviewAssetHandler handler =
+        request ->
+            switch (request.path()) {
+              case "/index.html" ->
+                  new WebviewAsset(
+                      200,
+                      "text/html; charset=utf-8",
+                      csp,
+                      bytes(
+                          "<link rel=\"stylesheet\" href=\"/app.css\"><script>window.inline = true;</script>"
+                              + "<script src=\"/app.js\"></script>"));
+              case "/app.css" ->
+                  new WebviewAsset(
+                      200, "text/css; charset=utf-8", csp, bytes("body { margin-left: 7px; }"));
+              case "/app.js" ->
+                  new WebviewAsset(
+                      200,
+                      "text/javascript",
+                      csp,
+                      bytes(
+                          """
+                          (async () => {
+                            const data = await (await fetch('/data.json')).json();
+                            const missing = (await fetch('/missing.txt')).status;
+                            window.report(location.origin, window.isSecureContext,
+                              window.inline === true, data.value, missing,
+                              getComputedStyle(document.body).marginLeft);
+                          })();"""));
+              case "/data.json" -> WebviewAsset.ok("application/json", bytes("{\"value\":\"ü\"}"));
+              default -> null;
+            };
+
+    try (var w = Webview.builder().assets("testapp", handler).build()) {
+      w.bind(
+          "report",
+          args -> {
+            report.set(args);
+            w.dispatch(w::close);
+            return "null";
+          });
+      w.navigate(Webview.assetOrigin("testapp") + "/index.html");
+      w.run();
+    }
+    final var origin = Webview.assetOrigin("testapp");
+    // Whether WKWebView counts custom schemes as a secure context isn't asserted on macOS.
+    final var secure =
+        System.getProperty("os.name", "").toLowerCase().contains("mac")
+            ? report.get().split(",")[1]
+            : "true";
+    assertEquals(
+        "[\"" + origin + "\"," + secure + ",false,\"\\u00fc\",404,\"7px\"]", report.get());
+  }
+
+  @Test
+  void reservedSchemesAreRefused() {
+    assertThrows(IllegalArgumentException.class, () -> Webview.assetOrigin("https"));
+    assertThrows(IllegalArgumentException.class, () -> Webview.assetOrigin("Bad_Scheme"));
+    assertEquals("ok-1", WebviewUtil.checkScheme("ok-1"));
+  }
+
+  private static byte[] bytes(String text) {
+    return text.getBytes(StandardCharsets.UTF_8);
+  }
+}
