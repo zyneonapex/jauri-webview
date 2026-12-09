@@ -232,6 +232,66 @@ webview.setIcon(getClass().getResource("/icon.ico").toURI());
 > **Note:** GTK4 dropped support for arbitrary file-based window icons. On Linux, the app icon
 > is set via the `.desktop` file and icon theme. `setIcon` is a no-op on Linux.
 
+### Window State and Events
+
+```java
+webview.minimizeWindow();
+webview.restoreWindow();      // also: unminimizeWindow()
+webview.hideWindow();
+webview.showWindow();
+webview.focusWindow();
+webview.exitFullscreen();
+
+boolean minimized = webview.isMinimized();
+boolean hidden = webview.isHidden();
+boolean fullscreen = webview.isFullscreen();
+WindowSize size = webview.getSize();
+```
+
+To keep the window hidden until you are ready (for example while a splash screen or the first page loads), pass
+`showOnFirstLoad(false)` to the builder and call `showWindow()` later.
+
+Listeners tell you what happens to the window:
+
+```java
+webview.onResize(size -> System.out.println("now " + size.width() + "x" + size.height()));
+webview.onFocusChanged(focused -> System.out.println(focused ? "focused" : "unfocused"));
+webview.onPageLoaded(url -> System.out.println("loaded " + url));
+```
+
+`onCloseRequested` lets you stop the user from closing the window, for example to ask about unsaved changes. Calling
+`close()` yourself always works:
+
+```java
+webview.onCloseRequested(() -> !hasUnsavedChanges());
+```
+
+`onNavigate` runs before the page, or one of its iframes, goes somewhere else. Return `false` to stay. Navigations you start
+with `navigate` or `setHTML` are not checked. Links that want a new window (`target="_blank"`, `window.open`) reach
+`onNewWindow`; without a listener, web and mail links open in the default browser:
+
+```java
+webview.onNavigate(url -> {
+  if (url.startsWith("app://localhost/")) {
+    return true;
+  }
+  Webview.openExternal(URI.create(url)); // only http, https and mailto
+  return false;
+});
+webview.onNewWindow(url -> System.out.println("page wanted a window for " + url));
+```
+
+### User Agent, Page URL and Content Protection
+
+```java
+Webview webview = Webview.builder()
+    .userAgent("MyApp/1.0")          // or webview.setUserAgent(...)
+    .contentProtection(true)         // hides the window from screenshots and screen sharing
+    .build();
+
+String url = webview.getPageUrl();
+```
+
 ## Java-JavaScript Bridge
 
 ### Executing JavaScript from Java
@@ -246,6 +306,20 @@ webview.eval("document.getElementById('title').textContent = 'Updated!';");
 
 webview.run();
 ```
+
+### Reading Values Back from JavaScript
+
+`eval` doesn't return anything. Use `evalResult` when you need a value from the page; it returns the result as JSON, and
+returned Promises are awaited:
+
+```java
+webview.evalResult("document.getElementById('name').value")
+    .thenAccept(json -> System.out.println(json)); // "\"Ada\""
+```
+
+The future completes on the UI thread. On a background thread you may block on it with `get()` or `join()`. On the UI
+thread, for example inside a `bind` callback, blocking would freeze the window, so those calls throw
+`IllegalStateException`; use `thenAccept` there. A failing script completes it with a `JavaScriptException`.
 
 ### Calling Java from JavaScript
 
@@ -429,7 +503,8 @@ framework to see webview JS console output.
 
 ## What is different from avaje-webview
 
-Jauri Webview started from avaje-webview 0.29 and is developed for the [NEX App](https://github.com/nerotvlive/nex-app).
+Jauri Webview started from avaje-webview 0.29, follows its `main` branch (merged up to 0.31, window events, navigation hooks,
+`evalResult`, user agent, content protection) and is developed for the [NEX App](https://github.com/nerotvlive/nex-app).
 This is what we changed or added; the commit history of this repository has the details.
 
 | Area | avaje-webview | Jauri Webview |
@@ -439,7 +514,7 @@ This is what we changed or added; the commit history of this repository has the 
 | **Serving the frontend** | needs a local HTTP server (or `data:` / `setHTML`) | **App scheme**: `Builder.assets(...)` serves files from Java on all three platforms, like `tauri://`. No server, no open port |
 | **Browser data** | one shared profile for all apps (`%APPDATA%\avaje-webview` on Windows) | `Builder.dataDirectory(...)` gives every app its own local storage and cookies |
 | **Developer tools** | right click > Inspect only | `openDevTools()` opens the inspector from code, e.g. on F12 |
-| **Window state** | maximize, unmaximize, fullscreen | additionally `minimizeWindow`, `unminimizeWindow`, `isMinimized`, `showWindow`, `hideWindow`, `isHidden` on every platform |
+| **Window state** | maximize, unmaximize, fullscreen | additionally `isHidden` and `unminimizeWindow` (alias of `restoreWindow`), and the minimize/show/hide handling of upstream |
 | **Windows** | | fixed borderless window sizing and resource cleanup (window classes, COM objects, event handlers) |
 | **Linux** | | GTK window handling fixes (minimize, visibility), asset scheme on WebKitGTK |
 | **Bridge hardening** | | brackets inside argument strings no longer cut the parameters, unknown bindings reject instead of hanging, exceptions in native callbacks can no longer terminate the JVM, control characters are escaped, CR/LF in asset headers is rejected |

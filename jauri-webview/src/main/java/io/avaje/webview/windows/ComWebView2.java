@@ -17,6 +17,8 @@ final class ComWebView2 {
   private final MemorySegment ptr;
   /** Downcall handle: {@code getSettings}. */
   private final MethodHandle getSettings;
+  /** Downcall handle: {@code getSource}. */
+  private final MethodHandle getSource;
   /** Downcall handle: {@code navigate}. */
   private final MethodHandle navigate;
   /** Downcall handle: {@code navigateToString}. */
@@ -27,6 +29,12 @@ final class ComWebView2 {
   private final MethodHandle addPermissionReq;
   /** {@code add_NavigationCompleted}. */
   private final MethodHandle addNavCompleted;
+  /** Downcall handle: {@code addNavStarting}. */
+  private final MethodHandle addNavStarting;
+  /** Downcall handle: {@code addFrameNavStarting}. */
+  private final MethodHandle addFrameNavStarting;
+  /** Downcall handle: {@code addNewWindowReq}. */
+  private final MethodHandle addNewWindowReq;
   /** Downcall handle: {@code removeNavCompleted}. */
   private final MethodHandle removeNavCompleted;
   /** {@code AddScriptToExecuteOnDocumentCreated}. */
@@ -54,12 +62,19 @@ final class ComWebView2 {
   ComWebView2(MemorySegment ptr) {
     this.ptr = ptr;
     getSettings = Win32.resolve(ptr, 3, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+    getSource = Win32.resolve(ptr, 4, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
     navigate = Win32.resolve(ptr, 5, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
     navigateToString = Win32.resolve(ptr, 6, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
     addPermissionReq =
         Win32.resolve(ptr, 23, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addNavStarting =
+        Win32.resolve(ptr, 7, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     addNavCompleted =
         Win32.resolve(ptr, 15, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addFrameNavStarting =
+        Win32.resolve(ptr, 17, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    addNewWindowReq =
+        Win32.resolve(ptr, 44, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     removeNavCompleted =
         Win32.resolve(ptr, 16, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
     addScriptOnDoc =
@@ -139,6 +154,21 @@ final class ComWebView2 {
   }
 
   /**
+   * Calls {@code ICoreWebView2::get_Source}, the URL of the current top-level document.
+   *
+   * @return the URL, or an empty string if WebView2 reports none
+   */
+  String getSource() {
+    try (var a = Arena.ofConfined()) {
+      final var pUri = a.allocate(ADDRESS);
+      final var hr = (int) getSource.invokeExact(ptr, pUri);
+      return Win32.takeComString(hr, pUri.get(ADDRESS, 0));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
    * Calls {@code ICoreWebView2::Navigate}
    *
    * @param url URL to navigate to; encoded as UTF-16LE before passing to COM
@@ -206,6 +236,51 @@ final class ComWebView2 {
       final var pToken = a.allocate(JAVA_LONG);
       final var _ = (int) addNavCompleted.invokeExact(ptr, handler, pToken);
       return pToken.get(JAVA_LONG, 0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::add_NavigationStarting}, raised before each main frame navigation.
+   *
+   * @param handler COM object implementing {@code ICoreWebView2NavigationStartingEventHandler}
+   */
+  void addNavigationStarting(MemorySegment handler) {
+    try (var a = Arena.ofConfined()) {
+      final var pToken = a.allocate(JAVA_LONG);
+      final var _ = (int) addNavStarting.invokeExact(ptr, handler, pToken);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::add_FrameNavigationStarting}, raised before each iframe
+   * navigation. Its event arguments are the same {@code ICoreWebView2NavigationStartingEventArgs}
+   * as {@link #addNavigationStarting}.
+   *
+   * @param handler COM object implementing {@code ICoreWebView2NavigationStartingEventHandler}
+   */
+  void addFrameNavigationStarting(MemorySegment handler) {
+    try (var a = Arena.ofConfined()) {
+      final var pToken = a.allocate(JAVA_LONG);
+      final var _ = (int) addFrameNavStarting.invokeExact(ptr, handler, pToken);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code ICoreWebView2::add_NewWindowRequested}, raised for {@code target="_blank"} links
+   * and {@code window.open}.
+   *
+   * @param handler COM object implementing {@code ICoreWebView2NewWindowRequestedEventHandler}
+   */
+  void addNewWindowRequested(MemorySegment handler) {
+    try (var a = Arena.ofConfined()) {
+      final var pToken = a.allocate(JAVA_LONG);
+      final var _ = (int) addNewWindowReq.invokeExact(ptr, handler, pToken);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }

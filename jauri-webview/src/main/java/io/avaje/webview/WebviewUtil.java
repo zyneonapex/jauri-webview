@@ -24,6 +24,8 @@ import module java.base;
 
 import module org.jspecify;
 
+import io.avaje.webview.windows.Win32WebView;
+
 final class WebviewUtil {
 
   /** Allowed shape of an app scheme. */
@@ -56,6 +58,33 @@ final class WebviewUtil {
       throw new IllegalArgumentException("Invalid app scheme: " + scheme);
     }
     return scheme;
+  }
+
+  /**
+   * Opens a web or mail link with whatever app the operating system uses for it.
+   *
+   * @param uri a {@code file:} URI or a resource URI
+   */
+  static void openExternal(URI uri) {
+    final var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+    if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("mailto")) {
+      throw new IllegalArgumentException("Only http, https and mailto URIs can be opened: " + uri);
+    }
+    final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    if (os.contains("win")) {
+      Win32WebView.openExternal(uri.toString());
+      return;
+    }
+    final var command = os.contains("mac") ? "open" : "xdg-open";
+    try {
+      // The URI goes in as a single argument with no shell in between, so it can't add commands.
+      new ProcessBuilder(command, uri.toString())
+          .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+          .redirectError(ProcessBuilder.Redirect.DISCARD)
+          .start();
+    } catch (final IOException e) {
+      throw new UncheckedIOException("Could not run " + command + " for " + uri, e);
+    }
   }
 
   /** Returns a stack trace as a string. */
@@ -102,6 +131,43 @@ final class WebviewUtil {
       }
     }
 
+    return output.toString();
+  }
+
+  /**
+   * Decodes a JSON value into plain text. A string literal loses its quotes and escapes; anything
+   * else comes back as written.
+   *
+   * @param json the raw message the page posted
+   */
+  static String jsonUnescape(@NonNull String json) {
+    if (json.length() < 2 || json.charAt(0) != '"' || json.charAt(json.length() - 1) != '"') {
+      return json;
+    }
+    final var output = new StringBuilder();
+    final var end = json.length() - 1;
+    for (var i = 1; i < end; i++) {
+      final var ch = json.charAt(i);
+      if (ch != '\\' || i + 1 >= end) {
+        output.append(ch);
+        continue;
+      }
+      final var next = json.charAt(++i);
+      switch (next) {
+        case 'n' -> output.append('\n');
+        case 't' -> output.append('\t');
+        case 'r' -> output.append('\r');
+        case 'b' -> output.append('\b');
+        case 'f' -> output.append('\f');
+        case 'u' -> {
+          if (i + 4 < end) {
+            output.append((char) Integer.parseInt(json.substring(i + 1, i + 5), 16));
+            i += 4;
+          }
+        }
+        default -> output.append(next);
+      }
+    }
     return output.toString();
   }
 

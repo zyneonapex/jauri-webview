@@ -1,10 +1,13 @@
 package io.avaje.webview.windows;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
+import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 import static java.lang.foreign.ValueLayout.JAVA_SHORT;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -13,7 +16,10 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 /**
  * Panama FFM downcall handles and helpers for {@code user32}, {@code kernel32}, {@code dwmapi},
@@ -44,6 +50,9 @@ final class Win32 {
       SymbolLookup.libraryLookup("advapi32", Arena.global());
   /** Symbol lookup of the native library {@code ole32}. */
   private static final SymbolLookup OLE32 = SymbolLookup.libraryLookup("ole32", Arena.global());
+  /** Symbol lookup of the native library {@code shell32}. */
+  private static final SymbolLookup SHELL32 =
+      SymbolLookup.libraryLookup("shell32", Arena.global());
 
   // Window style / message constants
   /** Win32 constant {@code WS_EX_APPWINDOW}. */
@@ -82,6 +91,8 @@ final class Win32 {
   static final int WM_CLOSE = 0x0010;
   /** Win32 constant {@code WM_SIZE}. */
   static final int WM_SIZE = 0x0005;
+  /** {@code WM_SIZE} {@code wParam} when the window was minimized; the client size is then 0x0. */
+  static final int SIZE_MINIMIZED = 1;
   /** Win32 constant {@code WM_QUIT}. */
   static final int WM_QUIT = 0x0012;
   /** Win32 constant {@code WM_ACTIVATE}. */
@@ -424,7 +435,7 @@ final class Win32 {
    * <p>Reports whether a window is currently minimized.
    */
   static final MethodHandle IsIconic =
-    downcall(USER32, "IsIconic", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+      downcall(USER32, "IsIconic", FunctionDescriptor.of(JAVA_INT, ADDRESS));
 
   /**
    * {@code SetWindowLongW(hWnd, nIndex, dwNewLong) -> LONG}
@@ -463,6 +474,21 @@ final class Win32 {
           USER32,
           "AdjustWindowRectExForDpi",
           FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+
+  /** No capture restriction. */
+  static final int WDA_NONE = 0x00;
+
+  /** Captures exclude the window */
+  static final int WDA_EXCLUDEFROMCAPTURE = 0x11;
+
+  /**
+   * {@code SetWindowDisplayAffinity(hWnd, dwAffinity) -> BOOL}
+   *
+   * <p>controls whether screen capture can see the window's contents.
+   */
+  static final MethodHandle SetWindowDisplayAffinity =
+      downcall(
+          USER32, "SetWindowDisplayAffinity", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
 
   /**
    * {@code SetWindowTextW(hWnd, lpString) -> BOOL}
@@ -606,6 +632,16 @@ final class Win32 {
   static final MethodHandle CoTaskMemFree =
       downcall(OLE32, "CoTaskMemFree", FunctionDescriptor.ofVoid(ADDRESS));
 
+  /**
+   * {@code ShellExecuteW(hwnd, lpOperation, lpFile, lpParameters, lpDirectory, nShowCmd) ->
+   * HINSTANCE}. The result is not a real handle: values above 32 mean success.
+   */
+  static final MethodHandle ShellExecuteW =
+      downcall(
+          SHELL32,
+          "ShellExecuteW",
+          FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+
   /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
@@ -691,6 +727,19 @@ final class Win32 {
   static void setForegroundWindow(MemorySegment hwnd) {
     try {
       final var _ = (int) SetForegroundWindow.invokeExact(hwnd);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Sets the display affinity of {@code hwnd}.
+   *
+   * @return {@code true} if Windows accepted the affinity
+   */
+  static boolean setWindowDisplayAffinity(MemorySegment hwnd, int affinity) {
+    try {
+      return (int) SetWindowDisplayAffinity.invokeExact(hwnd, affinity) != 0;
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
@@ -1055,6 +1104,49 @@ final class Win32 {
   }
 
   /**
+   * Opens {@code target} with its registered application, the way double-clicking it in Explorer
+   * would.
+   *
+   * @throws UncheckedIOException if Windows reports that it couldn't
+   */
+  static void shellOpen(String target) {
+    try (var a = Arena.ofConfined()) {
+      final var result =
+          (MemorySegment)
+              ShellExecuteW.invokeExact(
+                  MemorySegment.NULL,
+                  a.allocateFrom("open", StandardCharsets.UTF_16LE),
+                  a.allocateFrom(target, StandardCharsets.UTF_16LE),
+                  MemorySegment.NULL,
+                  MemorySegment.NULL,
+                  SW_SHOW);
+      if (result.address() <= 32) {
+        throw new UncheckedIOException(
+            new IOException(
+                "ShellExecuteW failed with code " + result.address() + " for " + target));
+      }
+    } catch (final UncheckedIOException e) {
+      throw e;
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Reads a {@code LPWSTR} out-parameter WebView2 allocated, then frees it.
+   *
+   * @return the string, or {@code ""} when the call failed or produced no string
+   */
+  static String takeComString(int hr, MemorySegment str) {
+    if (hr != 0 || str.address() == 0) {
+      return "";
+    }
+    final var result = str.reinterpret(Long.MAX_VALUE).getString(0, StandardCharsets.UTF_16LE);
+    coTaskMemFree(str);
+    return result;
+  }
+
+  /**
    * Frees a COM-allocated memory block (e.g. a {@code LPWSTR} output from a WebView2 event
    * argument). Failures are ignored, this is best-effort cleanup.
    */
@@ -1100,6 +1192,25 @@ final class Win32 {
             .get(ADDRESS, 0)
             .reinterpret((idx + 1) * ADDRESS.byteSize());
     return vtable.getAtIndex(ADDRESS, idx);
+  }
+
+  /**
+   * Lays out a {@code GUID}: the first three groups are little-endian integers, and the last eight
+   * bytes are stored as written.
+   *
+   * @param a the arena that owns the native allocations
+   */
+  static MemorySegment guid(Arena a, String text) {
+    final var uuid = UUID.fromString(text);
+    final var bytes = ByteBuffer.allocate(16);
+    bytes.order(ByteOrder.LITTLE_ENDIAN);
+    final var high = uuid.getMostSignificantBits();
+    bytes.putInt((int) (high >>> 32));
+    bytes.putShort((short) (high >>> 16));
+    bytes.putShort((short) high);
+    bytes.order(ByteOrder.BIG_ENDIAN);
+    bytes.putLong(uuid.getLeastSignificantBits());
+    return a.allocateFrom(JAVA_BYTE, bytes.array());
   }
 
   /** Not instantiable. */
