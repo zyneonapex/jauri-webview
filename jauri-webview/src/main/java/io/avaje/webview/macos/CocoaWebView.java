@@ -58,18 +58,26 @@ import io.avaje.webview.WebviewBase;
 public final class CocoaWebView extends WebviewBase {
 
   // JS bridge: window.webkit.messageHandlers.__webview__.postMessage(json)
+  /** Name of the script message handler the page posts its calls to. */
   private static final String HANDLER_NAME = "__webview__";
+  /** JavaScript function the init script uses to post a message to {@link #HANDLER_NAME}. */
   private static final String POST_FN =
       "function(message){return window.webkit.messageHandlers.__webview__.postMessage(message);}";
 
   // NSWindow style mask bits (from NSWindow.h)
+  /** {@code NSWindowStyleMaskTitled}. */
   private static final long NS_TITLED = 1L;
+  /** {@code NSWindowStyleMaskClosable}. */
   private static final long NS_CLOSABLE = 2L;
+  /** {@code NSWindowStyleMaskMiniaturizable}. */
   private static final long NS_MINIATURIZABLE = 4L;
+  /** {@code NSWindowStyleMaskResizable}. */
   private static final long NS_RESIZABLE = 8L;
+  /** Style mask of a regular window: titled, closable, miniaturizable and resizable. */
   private static final long NS_STANDARD_WINDOW_MASK =
       NS_TITLED | NS_CLOSABLE | NS_MINIATURIZABLE | NS_RESIZABLE;
   // NSWindowStyleMaskFullSizeContentView: content view extends under the title bar
+  /** {@code NSWindowStyleMaskFullSizeContentView}, lets the content run below a transparent title bar. */
   private static final long NS_FULL_SIZE_CONTENT_VIEW = 0x8000L;
 
   /** NSBackingStoreBuffered = 2, the only backing store type left on macOS. */
@@ -112,10 +120,13 @@ public final class CocoaWebView extends WebviewBase {
   private static final MethodHandle DISPATCH_AFTER_F;
 
   // NSApplication is a process singleton; only init once across all CocoaWebView instances.
+  /** Whether {@code NSApplication} has been set up by the first window. */
   private static volatile boolean nsAppInitDone = false;
+  /** Number of open windows; the application loop ends when it reaches zero. */
   private static final AtomicInteger openWindows = new AtomicInteger(0);
   // The thread that owns [NSApplication run]. Set on first window creation (must be main thread).
   // Subsequent windows created from other threads dispatch their init to this thread and wait.
+  /** The thread that runs the {@code NSApplication} loop. */
   private static final AtomicReference<Thread> nsAppThread = new AtomicReference<>();
 
   static {
@@ -151,24 +162,37 @@ public final class CocoaWebView extends WebviewBase {
                 ValueLayout.ADDRESS));
   }
 
-  private volatile MemorySegment nsWindow; // NSWindow*
-  private volatile MemorySegment wkWebView; // WKWebView*
+  /** The native {@code NSWindow*}. */
+  private volatile MemorySegment nsWindow;
+  /** The native {@code WKWebView*}. */
+  private volatile MemorySegment wkWebView;
 
   // App scheme: has to be on the WKWebViewConfiguration before the WKWebView exists.
+  /** The custom scheme served by {@link #assetHandler}, or {@code null} without app scheme. */
   private final String assetScheme;
+  /** Serves requests of {@link #assetScheme}, or {@code null}. */
   private final WebviewAssetHandler assetHandler;
-  private volatile MemorySegment schemeHandler; // JauriURLSchemeHandler instance, or null
-  private volatile MemorySegment ucController; // WKUserContentController*
+  /** The {@code WKURLSchemeHandler} instance of the app scheme, or {@code null}. */
+  private volatile MemorySegment schemeHandler;
+  /** The {@code WKUserContentController*} that holds scripts and message handlers. */
+  private volatile MemorySegment ucController;
 
   /** Intercepts clicks intended for the parent and redirects them into a flash of this window */
   private volatile MemorySegment parentClickGuard = MemorySegment.NULL;
 
+  /** Set once {@link #close()} ran. */
   private volatile boolean closed = false;
+  /** Makes sure the close handling runs only once. */
   private final AtomicBoolean windowClosed = new AtomicBoolean(false);
+  /** Released when the window is gone, so {@link #close()} can wait for it. */
   private final CountDownLatch windowClosedLatch = new CountDownLatch(1);
 
+  /** Last X position of this child window, to move the parent along. */
+  /** Last X position of this child window, to move the parent along. */
   private double childLastX, childLastY;
+  /** Guards against feedback while the parent is moved along with the child. */
   private boolean syncMoving;
+  /** Whether the window refuses the zoom (maximize) button. */
   private volatile boolean disableZoom;
 
   /**
@@ -177,9 +201,26 @@ public final class CocoaWebView extends WebviewBase {
   private final Arena callbackArena = Arena.ofShared();
 
   // C function pointer (upcall stub) passed to dispatch_async_f to drain the pending queue
+  /** C function pointer (upcall stub) that {@code dispatch_async_f} calls to drain {@link #pendingDispatches}. */
   private MemorySegment drainStub;
+  /** Tasks waiting for the main thread. */
   private final ConcurrentLinkedQueue<Runnable> pendingDispatches = new ConcurrentLinkedQueue<>();
 
+  /**
+   * Creates the window and the web view.
+   *
+   * @param debug whether developer tools are enabled
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
+   * @param redirectConsole whether the JavaScript console is forwarded to the Java logger
+   * @param borderless whether the title bar is removed
+   * @param outline whether a borderless window keeps its native border and shadow
+   * @param transparent whether the window background is see-through
+   * @param parentWindow the native parent window, or NULL
+   * @param moveParentWithChild whether the parent follows when the child is dragged
+   * @param assetScheme the custom scheme served by {@code assetHandler}, or {@code null}
+   * @param assetHandler serves requests of the scheme, or {@code null}
+   */
   public CocoaWebView(
       boolean debug,
       boolean redirectConsole,
@@ -293,6 +334,14 @@ public final class CocoaWebView extends WebviewBase {
     }
   }
 
+  /**
+   * Asks an Objective-C object whether it implements a selector.
+   *
+   * @param a the arena that owns the native allocations
+   * @param receiver the Objective-C object to ask
+   * @param selector the selector to look for
+   * @return {@code true} if the object implements the selector
+   */
   private static boolean respondsTo(Arena a, MemorySegment receiver, MemorySegment selector) {
     try {
       final var responds =
@@ -494,6 +543,9 @@ public final class CocoaWebView extends WebviewBase {
    * Runs {@code r} on the main thread after {@code delayMillis}. Builds a one-off upcall stub per
    * call rather than going through the shared queue {@link #dispatchImpl} drains, since the delay
    * belongs to this callback alone.
+   *
+   * @param delayMillis the delay in milliseconds
+   * @param r the task to run
    */
   private void dispatchAfterImpl(long delayMillis, Runnable r) {
     try {
@@ -617,14 +669,25 @@ public final class CocoaWebView extends WebviewBase {
     dispatchImpl(() -> MacOSHelper.setIcon(path));
   }
 
-  /** Called by libdispatch on the main thread when dispatchImpl fires. ctx is always NULL. */
+  /**
+   * Called by libdispatch on the main thread when dispatchImpl fires. ctx is always NULL.
+   *
+   * @param ctx the unused context pointer (always NULL)
+   */
   @SuppressWarnings("unused")
   public void drainDispatchQueue(MemorySegment ctx) {
     Runnable r;
     while ((r = pendingDispatches.poll()) != null) r.run();
   }
 
-  /** Called by the synthetic WKScriptMessageHandler class when JS posts a message. */
+  /**
+   * Called by the synthetic WKScriptMessageHandler class when JS posts a message.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param controller the {@code WKUserContentController} that received the message
+   * @param message the {@code WKScriptMessage}
+   */
   @SuppressWarnings("unused")
   public void onScriptMessage(
       MemorySegment self, MemorySegment cmd, MemorySegment controller, MemorySegment message) {
@@ -638,6 +701,11 @@ public final class CocoaWebView extends WebviewBase {
   /**
    * Called by the synthetic WKNavigationDelegate once the first navigation finishes. Shows the
    * window and clears the delegate so later navigations don't show it again.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param wv the {@code WKWebView}
+   * @param nav the {@code WKNavigation}
    */
   @SuppressWarnings("unused")
   public void onNavigationFinished(
@@ -660,6 +728,10 @@ public final class CocoaWebView extends WebviewBase {
   /**
    * Fires on the main thread as the window is about to close. Guarded by an AtomicBoolean since
    * either the user or {@link #close()} can get here first.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param notification the {@code NSNotification}
    */
   @SuppressWarnings("unused")
   public void onWindowWillClose(MemorySegment self, MemorySegment cmd, MemorySegment notification) {
@@ -687,6 +759,10 @@ public final class CocoaWebView extends WebviewBase {
    * Fires when the child window moves, and shifts the parent by the same delta to keep the two
    * locked together. Moves the parent itself caused (via addChildWindow) are skipped by comparing
    * the two deltas.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param notification the {@code NSNotification}
    */
   @SuppressWarnings("unused")
   public void onWindowDidMove(MemorySegment self, MemorySegment cmd, MemorySegment notification) {
@@ -723,6 +799,15 @@ public final class CocoaWebView extends WebviewBase {
     }
   }
 
+  /**
+   * Delegate callback: lets the window zoom (maximize) unless {@link #disableZoom} is set.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param window the {@code NSWindow}
+   * @param frame the proposed frame
+   * @return 1 to allow the zoom, 0 to refuse it
+   */
   @SuppressWarnings("unused")
   public byte onWindowShouldZoom(
       MemorySegment self, MemorySegment cmd, MemorySegment window, MemorySegment frame) {
@@ -733,6 +818,10 @@ public final class CocoaWebView extends WebviewBase {
    * Called by the click-guard overlay (see {@link #createClickGuardView}) on a click anywhere in
    * {@link #parentWindow} while this window owns it. The click is swallowed, not forwarded, and
    * this window flashes instead so the user sees where the input has to go.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param event the {@code NSEvent}
    */
   @SuppressWarnings("unused")
   public void onParentClickBlocked(MemorySegment self, MemorySegment cmd, MemorySegment event) {
@@ -800,6 +889,10 @@ public final class CocoaWebView extends WebviewBase {
    *
    * <p>Order matters: the WKScriptMessageHandler has to be on the WKUserContentController before
    * the WKWebView is created, otherwise it misses the first load.
+   *
+   * @param debug whether developer tools are enabled
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
    */
   private void initWindowAndWebView(boolean debug, int width, int height) {
     try (var a = Arena.ofConfined()) {
@@ -1015,7 +1108,12 @@ public final class CocoaWebView extends WebviewBase {
     }
   }
 
-  /** Synthesizes an NSWindowDelegate at runtime to intercept windowWillClose:. */
+  /**
+   * Synthesizes an NSWindowDelegate at runtime to intercept windowWillClose:.
+   *
+   * @param a the arena that owns the native allocations
+   * @return the delegate instance
+   */
   private MemorySegment createWindowDelegate(Arena a) {
     try {
       final var superCls = ObjC.getClass(a, "NSObject");
@@ -1109,6 +1207,9 @@ public final class CocoaWebView extends WebviewBase {
   /**
    * Synthesizes a {@code WKNavigationDelegate} that shows the window after the first navigation
    * finishes, then clears itself so it only fires once.
+   *
+   * @param a the arena that owns the native allocations
+   * @return the delegate instance
    */
   private MemorySegment createNavigationDelegate(Arena a) {
     try {
@@ -1157,6 +1258,9 @@ public final class CocoaWebView extends WebviewBase {
    * {@link #onParentClickBlocked} and never chain to {@code super}, so clicks never reach the
    * content below. One instance sits over {@link #parentWindow}'s content view while this window is
    * open.
+   *
+   * @param a the arena that owns the native allocations
+   * @return the view that swallows the clicks
    */
   private MemorySegment createClickGuardView(Arena a) {
     try {
@@ -1201,7 +1305,12 @@ public final class CocoaWebView extends WebviewBase {
     }
   }
 
-  /** Synthesizes an ObjC class that implements WKScriptMessageHandler entirely at runtime. */
+  /**
+   * Synthesizes an ObjC class that implements WKScriptMessageHandler entirely at runtime.
+   *
+   * @param a the arena that owns the native allocations
+   * @return the message handler instance
+   */
   private MemorySegment createScriptHandler(Arena a) {
     try {
       final var superCls = ObjC.getClass(a, "NSObject");

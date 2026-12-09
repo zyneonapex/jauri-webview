@@ -27,7 +27,9 @@ import java.lang.invoke.MethodHandle;
  */
 final class ObjC {
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
+  /** Symbol lookup of the native library {@code objc_lib}. */
   private static final SymbolLookup OBJC_LIB =
       SymbolLookup.libraryLookup("libobjc.A.dylib", Arena.global());
 
@@ -114,12 +116,15 @@ final class ObjC {
   static final MethodHandle MSG_SEND_0 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
 
+  /** Downcall handle: msg send 1. */
   private static final MethodHandle MSG_SEND_1 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: msg send 2. */
   private static final MethodHandle MSG_SEND_2 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: msg send 3. */
   private static final MethodHandle MSG_SEND_3 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR,
@@ -134,6 +139,7 @@ final class ObjC {
   private static final MethodHandle MSG_SEND_VOID_0 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
 
+  /** Downcall handle: msg send void 1. */
   private static final MethodHandle MSG_SEND_VOID_1 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS));
 
@@ -273,6 +279,7 @@ final class ObjC {
           FunctionDescriptor.of(
               ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("ObjC symbol not found: " + sym)),
@@ -437,5 +444,6 @@ final class ObjC {
     }
   }
 
+  /** Not instantiable. */
   private ObjC() {}
 }

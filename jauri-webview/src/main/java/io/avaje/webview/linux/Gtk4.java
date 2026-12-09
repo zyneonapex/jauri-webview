@@ -28,6 +28,7 @@ final class Gtk4 {
    */
   static final FunctionDescriptor DESTROY_SIGNAL_DESC = FunctionDescriptor.ofVoid(ADDRESS, ADDRESS);
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
   /** Symbol lookup rooted in {@code libgtk-4.so.1} */
@@ -376,6 +377,7 @@ final class Gtk4 {
           "gtk_style_context_add_provider_for_display",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         LOOKUP
@@ -627,6 +629,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Hides a {@code GtkWindow} ({@code gtk_widget_set_visible(false)}).
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowHide(MemorySegment window) {
     try {
       GTK_WIDGET_HIDE.invokeExact(window);
@@ -635,6 +642,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Shows a {@code GtkWindow}.
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowShow(MemorySegment window) {
     try {
       GTK_WIDGET_SHOW.invokeExact(window);
@@ -643,6 +655,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Whether a {@code GtkWindow} is hidden.
+   *
+   * @param window the {@code NSWindow}
+   */
   static boolean gtkWindowIsHidden(MemorySegment window) {
     try {
       return (int) GTK_WIDGET_GET_VISIBLE.invokeExact(window) == 0;
@@ -833,5 +850,6 @@ final class Gtk4 {
     }
   }
 
+  /** Not instantiable. */
   private Gtk4() {}
 }

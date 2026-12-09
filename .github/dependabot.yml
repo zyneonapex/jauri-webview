@@ -1,7 +1,10 @@
 version: 2
 updates:
   - package-ecosystem: "maven"
-    directory: "/"
+    directories:
+      - "/"
+      - "/jauri-webview"
+      - "/examples/*"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10

@@ -7,7 +7,7 @@
 	<parent>
 		<groupId>com.zyneonstudios.apex</groupId>
 		<artifactId>jauri-webview-parent</artifactId>
-		<version>0.37</version>
+		<version>0.38</version>
 	</parent>
 
 	<artifactId>jauri-webview</artifactId>
@@ -39,6 +39,56 @@
 					<argLine>-XX:+IgnoreUnrecognizedVMOptions
 						-XstartOnFirstThread</argLine>
 				</configuration>
+			</plugin>
+			<plugin>
+				<!-- Builds the JavaDoc on every "package" (and so on "deploy"); the resources plugin below copies it
+				     to docs/ in the repository root, which GitHub Pages serves. -->
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-javadoc-plugin</artifactId>
+				<version>3.11.2</version>
+				<configuration>
+					<doctitle>jauri-webview ${project.version}</doctitle>
+					<windowtitle>jauri-webview ${project.version}</windowtitle>
+					<quiet>true</quiet>
+					<doclint>all,-missing</doclint>
+					<release>25</release>
+					<tags>
+						<tag><name>implNote</name><placement>a</placement><head>Implementation Note:</head></tag>
+						<tag><name>implSpec</name><placement>a</placement><head>Implementation Requirements:</head></tag>
+						<tag><name>apiNote</name><placement>a</placement><head>API Note:</head></tag>
+					</tags>
+				</configuration>
+				<executions>
+					<execution>
+						<id>export-javadoc</id>
+						<phase>package</phase>
+						<goals>
+							<goal>javadoc</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-resources-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>export-javadoc-to-docs</id>
+						<phase>package</phase>
+						<goals>
+							<goal>copy-resources</goal>
+						</goals>
+						<configuration>
+							<outputDirectory>${maven.multiModuleProjectDirectory}/docs</outputDirectory>
+							<overwrite>true</overwrite>
+							<resources>
+								<resource>
+									<directory>${project.build.directory}/reports/apidocs</directory>
+								</resource>
+							</resources>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>

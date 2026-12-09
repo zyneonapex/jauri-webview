@@ -27,8 +27,10 @@ public abstract sealed class WebviewBase implements Webview
     void onCall(String id, String req);
   }
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
+  /** Script that forwards {@code console.*} to the Java logger. */
   private static final String CONSOLE_REDIRECT_JS =
       """
       (function() {
@@ -54,6 +56,7 @@ public abstract sealed class WebviewBase implements Webview
       })();
       """;
 
+  /** Script that makes elements with {@code -webkit-app-region: drag} move the window. */
   private static final String APP_REGION_DRAG_JS =
       """
       (function() {
@@ -79,13 +82,29 @@ public abstract sealed class WebviewBase implements Webview
       })();
       """;
 
+  /** Whether the JavaScript console is forwarded to the Java logger. */
   private final boolean redirectConsole;
+  /** Whether the title bar is removed. */
   protected final boolean borderless;
+  /** Whether a borderless window keeps its native outline. */
   protected final boolean outline;
+  /** Whether the window background is see-through. */
   protected final boolean transparent;
+  /** The native parent window, or NULL. */
   protected final MemorySegment parentWindow;
+  /** Whether the parent follows the child while it is dragged. */
   protected final boolean moveParentWithChild;
 
+  /**
+   * Collects the shared options; the platform classes create the native window.
+   *
+   * @param redirectConsole whether the JavaScript console is forwarded to the Java logger
+   * @param borderless whether the title bar is removed
+   * @param outline whether a borderless window keeps its native border and shadow
+   * @param transparent whether the window background is see-through
+   * @param parentWindow the native parent window, or NULL
+   * @param moveParentWithChild whether the parent follows when the child is dragged
+   */
   protected WebviewBase(
       boolean redirectConsole,
       boolean borderless,
@@ -102,8 +121,11 @@ public abstract sealed class WebviewBase implements Webview
   }
 
   // JS bridge state. userScripts and bindScriptIdx are only ever touched on the main thread.
+  /** User scripts that run at document start, in order. */
   private final List<String> userScripts = new ArrayList<>();
+  /** Index of the user script that declares the bindings, {@code -1} before the first one. */
   private int bindScriptIdx = -1;
+  /** The registered bindings by name. */
   private final Map<String, BindCallback> bindings = new ConcurrentHashMap<>();
 
   /** {@code true} if the builder enabled the developer tools, set right after construction. */
@@ -143,14 +165,26 @@ public abstract sealed class WebviewBase implements Webview
   /**
    * Called by the subclass when a message arrives from the page. Picks the {@link BindCallback} the
    * JSON names and runs it.
+   *
+   * @param json the raw message the page posted
    */
   protected final void onMessage(String json) {
-    final var id = jsonGet(json, "id");
-    final var method = jsonGet(json, "method");
-    final var params = jsonGet(json, "params");
-    final var cb = bindings.get(method);
-    if (cb != null) {
-      dispatchImpl(() -> cb.onCall(id, params));
+    // Runs inside a native upcall: an exception escaping here would terminate the JVM.
+    try {
+      final var id = jsonGet(json, "id");
+      final var method = jsonGet(json, "method");
+      final var params = jsonGet(json, "params");
+      final var cb = bindings.get(method);
+      if (cb != null) {
+        dispatchImpl(() -> cb.onCall(id, params));
+      } else if (!id.isEmpty()) {
+        // Settle the Promise instead of leaving the page waiting forever, e.g. after an unbind.
+        final var rejection =
+            "{\"status\":404,\"message\":" + jsonEscape("No binding named " + method) + "}";
+        dispatchImpl(() -> reject(id, new WebviewBindingException(rejection)));
+      }
+    } catch (final Throwable e) {
+      log.log(ERROR, "Failed to handle a message of the page", e);
     }
   }
 
@@ -197,6 +231,7 @@ public abstract sealed class WebviewBase implements Webview
     dispatchImpl(() -> setFixedSizeImpl(width, height));
   }
 
+  /** Disables the maximize button. */
   void disableMaximize() {
     dispatchImpl(this::disableMaximizeImpl);
   }
@@ -344,6 +379,10 @@ public abstract sealed class WebviewBase implements Webview
    * Resolves a resource {@link URI} to a real filesystem {@link Path}. Resources inside a jar are
    * copied to a temp file, since Win32 {@code LoadImageW} and Cocoa {@code NSImage} both want a
    * file on disk.
+   *
+   * @param uri a {@code file:} URI or a resource URI
+   * @return a file on disk
+   * @throws java.io.IOException if a resource cannot be copied
    */
   protected static Path resolveIconPath(URI uri) throws IOException {
     if ("file".equals(uri.getScheme())) {
@@ -364,30 +403,84 @@ public abstract sealed class WebviewBase implements Webview
     return tmp;
   }
 
+  /**
+   * Loads a URL; always called on the UI thread.
+   *
+   * @param url the address to load
+   */
   protected abstract void navigateImpl(String url);
 
+  /**
+   * Sets the window title.
+   *
+   * @param title the window title
+   */
   protected abstract void setTitleImpl(String title);
 
+  /**
+   * Resizes the window.
+   *
+   * @param width the width in pixels
+   * @param height the height in pixels
+   */
   protected abstract void setSizeImpl(int width, int height);
 
+  /**
+   * Sets the minimum size the user can resize to.
+   *
+   * @param width the width in pixels
+   * @param height the height in pixels
+   */
   protected abstract void setMinSizeImpl(int width, int height);
 
+  /**
+   * Sets the maximum size the user can resize to.
+   *
+   * @param width the width in pixels
+   * @param height the height in pixels
+   */
   protected abstract void setMaxSizeImpl(int width, int height);
 
+  /**
+   * Fixes the window to one size.
+   *
+   * @param width the width in pixels
+   * @param height the height in pixels
+   */
   protected abstract void setFixedSizeImpl(int width, int height);
 
+  /** Removes or disables the maximize button. */
   protected abstract void disableMaximizeImpl();
 
+  /**
+   * Loads an HTML string as the page.
+   *
+   * @param html the HTML document
+   */
   protected abstract void setHtmlImpl(String html);
 
+  /** Starts moving the window with the mouse, for custom title bars. */
   protected abstract void startWindowDragImpl();
 
+  /**
+   * Runs a script in the page; always called on the UI thread.
+   *
+   * @param js the script source
+   */
   protected abstract void evalImpl(String js);
 
-  /** Schedule {@code r} to run on the UI thread. */
+  /**
+   * Schedule {@code r} to run on the UI thread.
+   *
+   * @param r the task to run
+   */
   protected abstract void dispatchImpl(Runnable r);
 
-  /** Add a user script run at document-start, top frame only. */
+  /**
+   * Add a user script run at document-start, top frame only.
+   *
+   * @param js the script source
+   */
   protected abstract void nativeAddUserScript(String js);
 
   /** Remove all previously added user scripts. */
@@ -412,11 +505,17 @@ public abstract sealed class WebviewBase implements Webview
     rebuildAllUserScripts();
   }
 
+  /**
+   * Remembers a user script and installs it.
+   *
+   * @param js the script source
+   */
   private void addUserScriptInternal(String js) {
     userScripts.add(js);
     nativeAddUserScript(js);
   }
 
+  /** Re-installs the script that declares the bindings. */
   private void rebuildBindScript() {
     final var newScript = buildBindScript();
     if (bindScriptIdx >= 0) {
@@ -428,6 +527,7 @@ public abstract sealed class WebviewBase implements Webview
     rebuildAllUserScripts();
   }
 
+  /** Re-installs all user scripts, e.g. after the bindings changed. */
   private void rebuildAllUserScripts() {
     nativeRemoveAllUserScripts();
     for (final String s : userScripts) nativeAddUserScript(s);
@@ -459,7 +559,12 @@ public abstract sealed class WebviewBase implements Webview
     addUserScriptInternal(CONSOLE_REDIRECT_JS);
   }
 
-  /** Adapt a WebviewBinding to a BindCallback, turning a thrown exception into a rejection. */
+  /**
+   * Adapt a WebviewBinding to a BindCallback, turning a thrown exception into a rejection.
+   *
+   * @param wb the binding to wrap
+   * @return the callback for the native bridge
+   */
   private BindCallback adapt(WebviewBinding wb) {
     return (id, req) -> {
       try {
@@ -473,6 +578,9 @@ public abstract sealed class WebviewBase implements Webview
   /**
    * Adapt an AsyncWebviewBinding to a BindCallback. The handler starts on the UI thread, the
    * Promise settles whenever its stage completes.
+   *
+   * @param wb the binding to wrap
+   * @return the callback for the native bridge
    */
   private BindCallback adaptAsync(AsyncWebviewBinding wb) {
     return (id, req) -> {
@@ -505,6 +613,9 @@ public abstract sealed class WebviewBase implements Webview
   /**
    * Rejects a call: with the JSON of a {@link WebviewBindingException}, otherwise with the logged
    * stack trace.
+   *
+   * @param id the id of the call the page awaits
+   * @param error the failure; a {@link WebviewBindingException} is passed on as its JSON message
    */
   private void reject(String id, Throwable error) {
     var cause = error;
@@ -641,6 +752,7 @@ public abstract sealed class WebviewBase implements Webview
         postFn);
   }
 
+  /** Builds the script that declares one function per binding. */
   private String buildBindScript() {
     final var sb = new StringBuilder("(function() {'use strict';  var methods = [");
     var first = true;
@@ -655,10 +767,16 @@ public abstract sealed class WebviewBase implements Webview
     return sb.toString();
   }
 
+  /** Escapes a string for use inside a JSON string literal. */
   static String jsonEscape(String s) {
     return "\"" + WebviewUtil.jsonEscape(s) + "\"";
   }
 
+  /**
+   * Reads a top-level string or number value from a flat JSON object.
+   *
+   * @param json the raw message the page posted
+   */
   static String jsonGet(String json, String key) {
     final var needle = "\"" + key + "\"";
     final var ki = json.indexOf(needle);
@@ -690,7 +808,7 @@ public abstract sealed class WebviewBase implements Webview
         }
         end++;
       }
-      return json.substring(vi + 1, end);
+      return json.substring(vi + 1, Math.min(end, json.length()));
     }
     if (first == '[' || first == '{') {
       final var close = first == '[' ? ']' : '}';
@@ -704,14 +822,15 @@ public abstract sealed class WebviewBase implements Webview
           i++;
         } else if (inStr && c == '"') {
           inStr = false;
-        } else if (c == first) {
+        } else if (!inStr && c == first) {
           depth++;
-        } else if (c == close) {
+        } else if (!inStr && c == close) {
+          // Brackets inside string values must not count, or a "]" in an argument cuts the array.
           depth--;
         }
         i++;
       }
-      return json.substring(vi, i);
+      return json.substring(vi, Math.min(i, json.length()));
     }
     var end = vi;
     while (end < json.length() && json.charAt(end) != ',' && json.charAt(end) != '}') end++;

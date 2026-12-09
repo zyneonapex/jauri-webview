@@ -35,12 +35,16 @@ import io.avaje.webview.WebviewAssetRequest;
  */
 final class LinuxAssets {
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
+  /** Constant {@code SOUP_MESSAGE_HEADERS_RESPONSE}. */
   private static final int SOUP_MESSAGE_HEADERS_RESPONSE = 1;
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
+  /** Symbol lookup of the native library {@code lookup}. */
   private static final SymbolLookup LOOKUP =
       SymbolLookup.libraryLookup("libwebkitgtk-6.0.so.4", Arena.global())
           .or(SymbolLookup.libraryLookup("libsoup-3.0.so.0", Arena.global()))
@@ -48,64 +52,85 @@ final class LinuxAssets {
           .or(SymbolLookup.libraryLookup("libglib-2.0.so.0", Arena.global()))
           .or(SymbolLookup.libraryLookup("libgobject-2.0.so.0", Arena.global()));
 
+  /** Downcall handle: get context. */
   private static final MethodHandle GET_CONTEXT =
       downcall("webkit_web_view_get_context", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: register uri scheme. */
   private static final MethodHandle REGISTER_URI_SCHEME =
       downcall(
           "webkit_web_context_register_uri_scheme",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: get security manager. */
   private static final MethodHandle GET_SECURITY_MANAGER =
       downcall("webkit_web_context_get_security_manager", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: register as secure. */
   private static final MethodHandle REGISTER_AS_SECURE =
       downcall(
           "webkit_security_manager_register_uri_scheme_as_secure",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  /** Downcall handle: register as cors enabled. */
   private static final MethodHandle REGISTER_AS_CORS_ENABLED =
       downcall(
           "webkit_security_manager_register_uri_scheme_as_cors_enabled",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  /** Downcall handle: request get web view. */
   private static final MethodHandle REQUEST_GET_WEB_VIEW =
       downcall("webkit_uri_scheme_request_get_web_view", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: request get scheme. */
   private static final MethodHandle REQUEST_GET_SCHEME =
       downcall("webkit_uri_scheme_request_get_scheme", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: request get uri. */
   private static final MethodHandle REQUEST_GET_URI =
       downcall("webkit_uri_scheme_request_get_uri", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: request get path. */
   private static final MethodHandle REQUEST_GET_PATH =
       downcall("webkit_uri_scheme_request_get_path", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: request get http method. */
   private static final MethodHandle REQUEST_GET_HTTP_METHOD =
       downcall(
           "webkit_uri_scheme_request_get_http_method", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: request finish with response. */
   private static final MethodHandle REQUEST_FINISH_WITH_RESPONSE =
       downcall(
           "webkit_uri_scheme_request_finish_with_response",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  /** Downcall handle: response new. */
   private static final MethodHandle RESPONSE_NEW =
       downcall(
           "webkit_uri_scheme_response_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
+  /** Downcall handle: response set status. */
   private static final MethodHandle RESPONSE_SET_STATUS =
       downcall(
           "webkit_uri_scheme_response_set_status",
           FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, ADDRESS));
+  /** Downcall handle: response set content type. */
   private static final MethodHandle RESPONSE_SET_CONTENT_TYPE =
       downcall(
           "webkit_uri_scheme_response_set_content_type",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  /** Downcall handle: response set http headers. */
   private static final MethodHandle RESPONSE_SET_HTTP_HEADERS =
       downcall(
           "webkit_uri_scheme_response_set_http_headers",
           FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  /** Downcall handle: soup headers new. */
   private static final MethodHandle SOUP_HEADERS_NEW =
       downcall("soup_message_headers_new", FunctionDescriptor.of(ADDRESS, JAVA_INT));
+  /** Downcall handle: soup headers append. */
   private static final MethodHandle SOUP_HEADERS_APPEND =
       downcall(
           "soup_message_headers_append", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: g bytes new. */
   private static final MethodHandle G_BYTES_NEW =
       downcall("g_bytes_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
+  /** Downcall handle: g bytes unref. */
   private static final MethodHandle G_BYTES_UNREF =
       downcall("g_bytes_unref", FunctionDescriptor.ofVoid(ADDRESS));
+  /** Downcall handle: g memory input stream new from bytes. */
   private static final MethodHandle G_MEMORY_INPUT_STREAM_NEW_FROM_BYTES =
       downcall(
           "g_memory_input_stream_new_from_bytes", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  /** Downcall handle: g object unref. */
   private static final MethodHandle G_OBJECT_UNREF =
       downcall("g_object_unref", FunctionDescriptor.ofVoid(ADDRESS));
 
@@ -119,6 +144,7 @@ final class LinuxAssets {
   /** The shared {@code WebKitURISchemeRequestCallback}, created on first use. */
   private static MemorySegment callback;
 
+  /** Not instantiable. */
   private LinuxAssets() {}
 
   /**
@@ -158,6 +184,7 @@ final class LinuxAssets {
     }
   }
 
+  /** Creates the upcall stub for the scheme request callback. */
   private static MemorySegment callback() throws ReflectiveOperationException {
     if (callback == null) {
       final var handle =
@@ -206,6 +233,7 @@ final class LinuxAssets {
     }
   }
 
+  /** Answers a request with the asset, or with {@code 404} for {@code null}. */
   private static void finish(MemorySegment request, WebviewAsset asset) throws Throwable {
     try (var a = Arena.ofConfined()) {
       final var body = asset.body();
@@ -237,6 +265,7 @@ final class LinuxAssets {
     }
   }
 
+  /** Reads a NUL-terminated native string, or {@code null}. */
   private static String string(MemorySegment pointer) {
     if (pointer == null || pointer.address() == 0L) {
       return "";
@@ -244,6 +273,7 @@ final class LinuxAssets {
     return pointer.reinterpret(Long.MAX_VALUE).getString(0);
   }
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String symbol, FunctionDescriptor descriptor) {
     return LINKER.downcallHandle(
         LOOKUP

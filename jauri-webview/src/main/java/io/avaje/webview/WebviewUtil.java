@@ -26,8 +26,10 @@ import module org.jspecify;
 
 final class WebviewUtil {
 
+  /** Allowed shape of an app scheme. */
   private static final Pattern SCHEME = Pattern.compile("[a-z][a-z0-9-]{0,31}");
 
+  /** Schemes that the engines handle themselves and an app scheme must not shadow. */
   private static final Set<String> RESERVED_SCHEMES =
       Set.of(
           "http", "https", "file", "ftp", "ws", "wss", "data", "blob", "about", "javascript",
@@ -39,6 +41,7 @@ final class WebviewUtil {
     return os.contains("linux") || os.contains("win") || os.contains("mac");
   }
 
+  /** Returns the origin the pages of an app scheme are loaded from. */
   static String assetOrigin(String scheme) {
     final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
     if (os.contains("win")) {
@@ -47,6 +50,7 @@ final class WebviewUtil {
     return scheme + "://localhost";
   }
 
+  /** Validates and normalises an app scheme. */
   static String checkScheme(String scheme) {
     if (scheme == null || !SCHEME.matcher(scheme).matches() || RESERVED_SCHEMES.contains(scheme)) {
       throw new IllegalArgumentException("Invalid app scheme: " + scheme);
@@ -54,6 +58,7 @@ final class WebviewUtil {
     return scheme;
   }
 
+  /** Returns a stack trace as a string. */
   static String getExceptionStack(@NonNull Throwable e) {
     final var sw = new StringWriter();
     final var pw = new PrintWriter(sw);
@@ -66,9 +71,11 @@ final class WebviewUtil {
     pw.close();
     sw.flush();
 
-    return out.substring(0, out.length() - 2).replace("\r", "");
+    // Strip the trailing line break; its length depends on the platform (\n or \r\n).
+    return out.stripTrailing().replace("\r", "");
   }
 
+  /** Escapes a string for use inside a JSON string literal. */
   static String jsonEscape(@NonNull String input) {
     final var chars = input.toCharArray();
 
@@ -85,7 +92,8 @@ final class WebviewUtil {
         case '\b' -> output.append("\\b");
         case '\f' -> output.append("\\f");
         default -> {
-          if (ch > 127) {
+          // Remaining control characters are invalid raw in JSON strings, so JSON.parse would fail.
+          if (ch < 0x20 || ch > 127) {
             output.append("\\u").append(String.format("%04x", (int) ch));
           } else {
             output.append(ch);
@@ -97,6 +105,7 @@ final class WebviewUtil {
     return output.toString();
   }
 
+  /** Replaces characters that break the JSON transport with escapes. */
   static String forceSafeChars(@NonNull String input) {
     final var chars = input.toCharArray();
 

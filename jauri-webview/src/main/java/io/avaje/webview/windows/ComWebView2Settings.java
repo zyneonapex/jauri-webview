@@ -10,8 +10,11 @@ import java.lang.invoke.MethodHandle;
 /** Typed wrapper around {@code ICoreWebView2Settings}. */
 final class ComWebView2Settings implements AutoCloseable {
 
+  /** The COM interface pointer. */
   private final MemorySegment ptr;
+  /** Downcall handle: {@code putIsStatusBarEnabled}. */
   private final MethodHandle putIsStatusBarEnabled;
+  /** Downcall handle: {@code putAreDevToolsEnabled}. */
   private final MethodHandle putAreDevToolsEnabled;
 
   /**

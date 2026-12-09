@@ -1,25 +1,58 @@
-![Supported JVM Versions](https://img.shields.io/badge/JVM-25+-brightgreen.svg?&logo=openjdk)
-[![License](https://img.shields.io/badge/License-MIT-blue)](https://github.com/zyneonapex/jauri-webview/blob/main/LICENSE)
-[![Repository version](https://img.shields.io/badge/Nerofy_Snapshots-0.30-purple)](https://maven.zyneonstudios.com/#/snapshots/com/zyneonstudios/apex/jauri-webview/0.30)
-[![Version](https://img.shields.io/badge/Version-0.30-pink)](https://github.com/zyneonapex/jauri-webview/releases)
+![Supported JVM Versions](https://img.shields.io/badge/JVM-25+-brightgreen.svg?style=for-the-badge&logo=openjdk)
+[![Platforms](https://img.shields.io/badge/Windows_%C2%B7_Linux_%C2%B7_macOS-white.svg?style=for-the-badge)](#platform-requirements)
 
-## jauri-webview
+- - -
 
-Jauri Webview wraps native platform webview engines to provide a clean interface for building modern cross-platform GUIs.
+# jauri-webview
 
-Uses **Java 25 FFM** (Foreign Function & Memory) to call native libraries directly.
+by **Zyneon Apex**, a **Zyneon Studios** division
 
-This is an extended fork of [avaje-webview](https://github.com/avaje/avaje-webview) which is an enhanced fork of [webview_java](https://github.com/webview/webview_java) with some [major differences](#notable-changes-from-upstream)
+[![Discord](https://img.shields.io/badge/Discord_Server-7289da?style=for-the-badge&logo=discord&logoColor=%23FFFFFF)](https://discord.com/invite/Q2AEWfesZW)
+[![JavaDoc](https://img.shields.io/badge/JavaDoc-white?style=for-the-badge)](https://zyneonapex.github.io/jauri-webview/)
+
+[![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/zyneonapex/jauri-webview/blob/main/LICENSE)
+[![GitHub version](https://img.shields.io/github/v/tag/zyneonapex/jauri-webview?sort=semver&label=GitHub&color=blue)](https://github.com/zyneonapex/jauri-webview/tags)
+[![Maven version](https://maven.zyneonstudios.com/api/badge/latest/snapshots/com/zyneonstudios/apex/jauri-webview?name=Zyneon%20Maven&color=purple)](https://maven.zyneonstudios.com/#/snapshots/com/zyneonstudios/apex/jauri-webview)
+
+- - -
+
+Jauri Webview wraps the native webview of the platform (WebView2, WebKitGTK, WKWebView) in a small, modern Java
+API, so you can build desktop apps with web technology without shipping a browser.
+
+It is pure **Java 25**: the native libraries are called directly through the **Foreign Function & Memory API**, there is
+no JNI, no JNA and no native binary to bundle. Apart from the annotations of JSpecify there are no dependencies.
+
+```java
+try (Webview webview = Webview.builder().title("Hello").html("<h1>Hello World</h1>").build()) {
+    webview.run();
+}
+```
+
+> [!NOTE]
+> Jauri Webview is a fork of [avaje-webview](https://github.com/avaje/avaje-webview) (itself a fork of
+> [webview_java](https://github.com/webview/webview_java)). [What is different](#what-is-different-from-avaje-webview)
+> lists what we added. The Java package is still `io.avaje.webview`, so migrating is a change of the dependency only.
+
+## Documentation
+
+- **[JavaDoc](https://zyneonapex.github.io/jauri-webview/)**: the complete API, built on every `mvn package` / `mvn deploy`
+  into the [`docs/`](docs) folder and served by GitHub Pages.
+- **This README**: guides with examples for every feature.
+- **[`examples/`](examples)**: small runnable apps (hello world, borderless and transparent windows, child windows, two way
+  communication, a Vue todo app, an htmx app).
+- **[NEX App](https://github.com/nerotvlive/nex-app)**: a real application on Jauri Webview, with all backend calls on one
+  `bindAsync` bridge and the frontend served from the app scheme, without any HTTP server.
 
 ## Platform requirements
 
 | Platform | Engine | Requirement |
 |----------|--------|-------------|
-| **Linux** | WebKitGTK 6.0 | `libgtk-4`, `libwebkitgtk-6.0`, `libjavascriptcoregtk-6.0` must be installed |
+| **Windows** | WebView2 (Edge) | Microsoft Edge, which is pre-installed on Windows 10 and 11 |
+| **Linux** | WebKitGTK 6.0 | `libgtk-4`, `libwebkitgtk-6.0`, `libjavascriptcoregtk-6.0` |
 | **macOS** | WKWebView | Built into macOS |
-| **Windows** | WebView2 (Edge) | Microsoft Edge must be installed (pre-installed on Windows 10+) |
 
-Linux install example for Arch and Debian-based distros:
+Linux install example for Arch and Debian based distros:
+
 ```sh
 sudo pacman -S gtk4 webkit2gtk-4.1 webkitgtk-6.0 --needed
 ```
@@ -28,13 +61,15 @@ sudo pacman -S gtk4 webkit2gtk-4.1 webkitgtk-6.0 --needed
 sudo apt-get install libgtk-4-1 libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1
 ```
 
-## How to use
+## Installation
 
-#### Add dependency
+The artifacts are in the Maven repository of Zyneon Studios.
+
+**Maven**
 
 ```xml
 <repository>
-    <id>zyneonapex-snapshots</id>
+    <id>zyneonapex</id>
     <name>Zyneon Apex Maven repository</name>
     <url>https://maven.zyneonstudios.com/snapshots</url>
 </repository>
@@ -42,18 +77,33 @@ sudo apt-get install libgtk-4-1 libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.37</version>
+    <version>0.38</version>
 </dependency>
 ```
-#### JVM flags
 
-On **macOS**, the first webview must be created on the OS main thread. Pass `-XstartOnFirstThread` to the JVM:
+**Gradle (Kotlin DSL)**
 
-```sh
-java -XstartOnFirstThread --enable-native-access=ALL-UNNAMED -jar myapp.jar
+```kotlin
+repositories {
+    maven("https://maven.zyneonstudios.com/snapshots")
+}
+
+dependencies {
+    implementation("com.zyneonstudios.apex:jauri-webview:0.38")
+}
 ```
 
-#### Build a Webview
+### JVM flags
+
+FFM needs permission to call native code, and on **macOS** the first webview has to be created on the OS main thread:
+
+```sh
+java --enable-native-access=ALL-UNNAMED -XstartOnFirstThread -jar myapp.jar
+```
+
+`-XstartOnFirstThread` is only needed on macOS. With the module path use `--enable-native-access=io.avaje.webview`.
+
+## Quick start
 
 ```java
 Webview webview = Webview.builder()
@@ -62,21 +112,21 @@ Webview webview = Webview.builder()
     .html("<h1>Hello World</h1>")
     .build();
 
-webview.run();
+webview.run(); // blocks until the window is closed
 ```
 
-Or navigate to a URL:
+Or load a page:
 
 ```java
 Webview webview = Webview.builder()
     .title("My App")
-    .navigate("https://avaje.io")
+    .navigate("https://zyneonstudios.com")
     .build();
 
 webview.run();
 ```
 
-## Options
+## Window options
 
 ### Window Properties
 
@@ -377,7 +427,28 @@ With `redirectConsole(true)`, `console.log`, `console.warn`, `console.error`, et
 to `java.lang.System.Logger` under the name `io.avaje.webview`. Configure your logging
 framework to see webview JS console output.
 
-## Notable changes in avaje-webview from webview_java
+## What is different from avaje-webview
+
+Jauri Webview started from avaje-webview 0.29 and is developed for the [NEX App](https://github.com/nerotvlive/nex-app).
+This is what we changed or added; the commit history of this repository has the details.
+
+| Area | avaje-webview | Jauri Webview |
+|------|---------------|---------------|
+| **Coordinates** | `io.avaje:avaje-webview` | `com.zyneonstudios.apex:jauri-webview`, our own [Maven repository](https://maven.zyneonstudios.com) (package and module name stay `io.avaje.webview`) |
+| **Calls into Java** | `bind` runs on the UI thread, a slow callback freezes the window | `bindAsync` returns a `CompletionStage`, the Promise settles whenever the work is done. `WebviewBindingException` rejects it with your own JSON |
+| **Serving the frontend** | needs a local HTTP server (or `data:` / `setHTML`) | **App scheme**: `Builder.assets(...)` serves files from Java on all three platforms, like `tauri://`. No server, no open port |
+| **Browser data** | one shared profile for all apps (`%APPDATA%\avaje-webview` on Windows) | `Builder.dataDirectory(...)` gives every app its own local storage and cookies |
+| **Developer tools** | right click > Inspect only | `openDevTools()` opens the inspector from code, e.g. on F12 |
+| **Window state** | maximize, unmaximize, fullscreen | additionally `minimizeWindow`, `unminimizeWindow`, `isMinimized`, `showWindow`, `hideWindow`, `isHidden` on every platform |
+| **Windows** | | fixed borderless window sizing and resource cleanup (window classes, COM objects, event handlers) |
+| **Linux** | | GTK window handling fixes (minimize, visibility), asset scheme on WebKitGTK |
+| **Bridge hardening** | | brackets inside argument strings no longer cut the parameters, unknown bindings reject instead of hanging, exceptions in native callbacks can no longer terminate the JVM, control characters are escaped, CR/LF in asset headers is rejected |
+| **Documentation** | | JavaDoc for the whole code base, exported to [`docs/`](docs) on every build |
+
+Everything else, including the builder, the window API, multi window support, console redirection and GraalVM native
+image support, comes from avaje-webview and works as before.
+
+## Notable changes from webview_java
 
 - Use **FFM** instead of JNA, no embedded native libraries
 - Full **JPMS** support
@@ -390,3 +461,18 @@ framework to see webview JS console output.
 - Remove dependency on `co.casterlabs.commons:platform`
 - Remove dependency on `co.casterlabs.commons:io`
 - Remove Lombok and Jetbrains annotations; replaced with JSpecify (`@NonNull`, `@Nullable`)
+
+## Building
+
+```sh
+mvn clean package      # compiles, tests and builds the JavaDoc into docs/
+mvn clean deploy       # the same, then uploads to the Zyneon Maven repository
+```
+
+The JavaDoc is exported to `docs/` in the repository root as part of the `package` phase, so it is up to date with every
+build. Enable GitHub Pages for the `docs/` folder of the `main` branch to publish it.
+
+## License
+
+Jauri Webview is released under the [MIT License](LICENSE). It contains code of
+[avaje-webview](https://github.com/avaje/avaje-webview) and [webview_java](https://github.com/webview/webview_java).

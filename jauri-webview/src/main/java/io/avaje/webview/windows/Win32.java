@@ -30,81 +30,143 @@ import java.nio.charset.StandardCharsets;
  */
 final class Win32 {
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
+  /** Symbol lookup of the native library {@code user32}. */
   private static final SymbolLookup USER32 = SymbolLookup.libraryLookup("user32", Arena.global());
+  /** Symbol lookup of the native library {@code kernel32}. */
   private static final SymbolLookup KERNEL32 =
       SymbolLookup.libraryLookup("kernel32", Arena.global());
+  /** Symbol lookup of the native library {@code dwmapi}. */
   private static final SymbolLookup DWMAPI = SymbolLookup.libraryLookup("dwmapi", Arena.global());
+  /** Symbol lookup of the native library {@code advapi32}. */
   private static final SymbolLookup ADVAPI32 =
       SymbolLookup.libraryLookup("advapi32", Arena.global());
+  /** Symbol lookup of the native library {@code ole32}. */
   private static final SymbolLookup OLE32 = SymbolLookup.libraryLookup("ole32", Arena.global());
 
   // Window style / message constants
+  /** Win32 constant {@code WS_EX_APPWINDOW}. */
   static final int WS_EX_APPWINDOW = 0x00040000;
+  /** Win32 constant {@code WS_OVERLAPPEDWINDOW}. */
   static final int WS_OVERLAPPEDWINDOW = 0x00CF0000;
+  /** Win32 constant {@code WS_POPUP}. */
   static final int WS_POPUP = 0x80000000;
+  /** Win32 constant {@code WS_CHILD}. */
   static final int WS_CHILD = 0x40000000;
+  /** Win32 constant {@code WS_THICKFRAME}. */
   static final int WS_THICKFRAME = 0x00040000;
+  /** Win32 constant {@code WS_MAXIMIZEBOX}. */
   static final int WS_MAXIMIZEBOX = 0x00010000;
+  /** Win32 constant {@code WS_CAPTION}. */
   static final int WS_CAPTION = 0x00C00000;
+  /** Win32 constant {@code WM_NCLBUTTONDOWN}. */
   static final int WM_NCLBUTTONDOWN = 0x00A1;
+  /** Win32 constant {@code HTCAPTION}. */
   static final int HTCAPTION = 2;
+  /** Win32 constant {@code CW_USEDEFAULT}. */
   static final int CW_USEDEFAULT = 0x80000000;
+  /** Win32 constant {@code SW_HIDE}. */
   static final int SW_HIDE = 0;
+  /** Win32 constant {@code SW_SHOW}. */
   static final int SW_SHOW = 5;
+  /** Win32 constant {@code SW_RESTORE}. */
   static final int SW_RESTORE = 9;
+  /** Win32 constant {@code SW_MAXIMIZE}. */
   static final int SW_MAXIMIZE = 3;
+  /** Win32 constant {@code SW_MINIMIZE}. */
   static final int SW_MINIMIZE = 6;
+  /** Win32 constant {@code WM_DESTROY}. */
   static final int WM_DESTROY = 0x0002;
+  /** Win32 constant {@code WM_CLOSE}. */
   static final int WM_CLOSE = 0x0010;
+  /** Win32 constant {@code WM_SIZE}. */
   static final int WM_SIZE = 0x0005;
+  /** Win32 constant {@code WM_QUIT}. */
   static final int WM_QUIT = 0x0012;
+  /** Win32 constant {@code WM_ACTIVATE}. */
   static final int WM_ACTIVATE = 0x0006;
+  /** Win32 constant {@code WM_GETMINMAXINFO}. */
   static final int WM_GETMINMAXINFO = 0x0024;
+  /** Win32 constant {@code WM_MOVING}. */
   static final int WM_MOVING = 0x0216;
+  /** Win32 constant {@code WM_NCCALCSIZE}. */
   static final int WM_NCCALCSIZE = 0x0083;
+  /** Win32 constant {@code WM_SETTINGCHANGE}. */
   static final int WM_SETTINGCHANGE = 0x001A;
+  /** Win32 constant {@code WM_APP}. */
   static final int WM_APP = 0x8000;
+  /** Win32 constant {@code WA_INACTIVE}. */
   static final int WA_INACTIVE = 0;
+  /** Win32 constant {@code GWL_STYLE}. */
   static final int GWL_STYLE = -16;
+  /** Win32 constant {@code SWP_NOSIZE}. */
   static final int SWP_NOSIZE = 0x0001;
+  /** Win32 constant {@code SWP_NOMOVE}. */
   static final int SWP_NOMOVE = 0x0002;
+  /** Win32 constant {@code SWP_NOZORDER}. */
   static final int SWP_NOZORDER = 0x0004;
+  /** Win32 constant {@code SWP_NOACTIVATE}. */
   static final int SWP_NOACTIVATE = 0x0010;
+  /** Win32 constant {@code SWP_FRAMECHANGED}. */
   static final int SWP_FRAMECHANGED = 0x0020;
+  /** Win32 constant {@code WS_EX_NOREDIRECTBITMAP}. */
   static final int WS_EX_NOREDIRECTBITMAP = 0x00200000;
+  /** Win32 constant {@code WM_DPICHANGED}. */
   static final int WM_DPICHANGED = 0x02E0;
+  /** Win32 constant {@code SM_CXSCREEN}. */
   static final int SM_CXSCREEN = 0;
+  /** Win32 constant {@code SM_CYSCREEN}. */
   static final int SM_CYSCREEN = 1;
+  /** Win32 constant {@code DWMWA_USE_IMMERSIVE_DARK_MODE}. */
   static final int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
   // Mica / System Backdrop Constants
+  /** Win32 constant {@code DWMWA_SYSTEMBACKDROP_TYPE}. */
   static final int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+  /** Win32 constant {@code DWMSBT_MAINWINDOW}. */
   static final int DWMSBT_MAINWINDOW = 2;
+  /** Win32 constant {@code DWMSBT_TABBEDWINDOW}. */
   static final int DWMSBT_TABBEDWINDOW = 4;
+  /** Win32 constant {@code DWMWA_MICA_EFFECT}. */
   static final int DWMWA_MICA_EFFECT = 1029;
 
+  /** Win32 constant {@code DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_WIN11}. */
   static final int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_WIN11 = 19;
+  /** Win32 constant {@code IMAGE_ICON}. */
   static final int IMAGE_ICON = 1;
+  /** Win32 constant {@code LR_LOADFROMFILE}. */
   static final int LR_LOADFROMFILE = 0x0010;
+  /** Win32 constant {@code ICON_SMALL}. */
   static final int ICON_SMALL = 0;
+  /** Win32 constant {@code ICON_BIG}. */
   static final int ICON_BIG = 1;
+  /** Win32 constant {@code WM_SETICON}. */
   static final int WM_SETICON = 0x0080;
 
   // Registry
+  /** Win32 constant {@code HKEY_LOCAL_MACHINE}. */
   static final long HKEY_LOCAL_MACHINE = 0x80000002L;
+  /** Win32 constant {@code HKEY_CURRENT_USER}. */
   static final long HKEY_CURRENT_USER = 0x80000001L;
+  /** Win32 constant {@code KEY_READ}. */
   static final int KEY_READ = 0x20019;
+  /** Win32 constant {@code KEY_WOW64_32KEY}. */
   static final int KEY_WOW64_32KEY = 0x0200;
+  /** Win32 constant {@code ERROR_SUCCESS}. */
   static final int ERROR_SUCCESS = 0;
   // COM
+  /** Win32 constant {@code COINIT_APARTMENTTHREADED}. */
   static final int COINIT_APARTMENTTHREADED = 0x2;
 
   // COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC = 0
+  /** Win32 constant {@code COREWEBVIEW2_MOVE_FOCUS_PROGRAMMATIC}. */
   static final int COREWEBVIEW2_MOVE_FOCUS_PROGRAMMATIC = 0;
   // COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 9
+  /** Win32 constant {@code COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ}. */
   static final int COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 9;
   // COREWEBVIEW2_PERMISSION_STATE_ALLOW = 1
+  /** Win32 constant {@code COREWEBVIEW2_PERMISSION_STATE_ALLOW}. */
   static final int COREWEBVIEW2_PERMISSION_STATE_ALLOW = 1;
 
   /// Struct layouts
@@ -148,10 +210,15 @@ final class Win32 {
    */
   static final long MINMAX_ptMaxSize_x = 8L;
 
+  /** Win32 constant {@code MINMAX_ptMaxSize_y}. */
   static final long MINMAX_ptMaxSize_y = 12L;
+  /** Win32 constant {@code MINMAX_ptMinTrack_x}. */
   static final long MINMAX_ptMinTrack_x = 24L;
+  /** Win32 constant {@code MINMAX_ptMinTrack_y}. */
   static final long MINMAX_ptMinTrack_y = 28L;
+  /** Win32 constant {@code MINMAX_ptMaxTrack_x}. */
   static final long MINMAX_ptMaxTrack_x = 32L;
+  /** Win32 constant {@code MINMAX_ptMaxTrack_y}. */
   static final long MINMAX_ptMaxTrack_y = 36L;
 
   /**
@@ -162,6 +229,7 @@ final class Win32 {
   static final MethodHandle RegisterClassExW =
       downcall(USER32, "RegisterClassExW", FunctionDescriptor.of(JAVA_SHORT, ADDRESS));
 
+  /** Downcall handle: {@code UnregisterClassW}. */
   static final MethodHandle UnregisterClassW =
       downcall(USER32, "UnregisterClassW", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
 
@@ -538,6 +606,7 @@ final class Win32 {
   static final MethodHandle CoTaskMemFree =
       downcall(OLE32, "CoTaskMemFree", FunctionDescriptor.ofVoid(ADDRESS));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("Symbol not found: " + sym)),
@@ -568,6 +637,8 @@ final class Win32 {
   /**
    * Sets the show state of {@code hwnd} to {@code cmd} ({@code SW_SHOW}, {@code SW_MAXIMIZE},
    * etc.).
+   *
+   * @param cmd the selector being invoked
    */
   static void showWindow(MemorySegment hwnd, int cmd) {
     try {
@@ -625,7 +696,11 @@ final class Win32 {
     }
   }
 
-  /** Sets the title bar text of {@code hwnd} to {@code title} (UTF-16LE encoded). */
+  /**
+   * Sets the title bar text of {@code hwnd} to {@code title} (UTF-16LE encoded).
+   *
+   * @param title the window title
+   */
   static void setWindowText(MemorySegment hwnd, String title) {
     try (var a = Arena.ofConfined()) {
       final var _ =
@@ -675,6 +750,8 @@ final class Win32 {
    * Returns the client-area bounds of {@code hwnd} as a {@link #RECT_LAYOUT} segment allocated from
    * {@code a}. {@code left} and {@code top} are always zero; use {@code right} and {@code bottom}
    * for width and height.
+   *
+   * @param a the arena that owns the native allocations
    */
   static MemorySegment getClientRect(MemorySegment hwnd, Arena a) {
     final var rect = a.allocate(RECT_LAYOUT);
@@ -689,6 +766,9 @@ final class Win32 {
   /**
    * Converts a logical client-area size (at 96 DPI baseline) into the outer window size {@link
    * #SetWindowPos} expects, scaling to the window's current monitor DPI first.
+   *
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
    */
   static int[] frameSize(MemorySegment hwnd, int width, int height) {
     try (var a = Arena.ofConfined()) {
@@ -1022,5 +1102,6 @@ final class Win32 {
     return vtable.getAtIndex(ADDRESS, idx);
   }
 
+  /** Not instantiable. */
   private Win32() {}
 }

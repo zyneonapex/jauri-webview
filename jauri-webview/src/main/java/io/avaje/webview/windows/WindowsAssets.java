@@ -29,6 +29,7 @@ import io.avaje.webview.WebviewAssetRequest;
  */
 final class WindowsAssets {
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
   /** {@code COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL} */
@@ -58,6 +59,7 @@ final class WindowsAssets {
                   .orElseThrow(() -> new UnsatisfiedLinkError("SHCreateMemStream not found")),
               FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
 
+  /** Not instantiable. */
   private WindowsAssets() {}
 
   /**
@@ -158,7 +160,11 @@ final class WindowsAssets {
     }
   }
 
-  /** Reads an {@code LPWSTR} out parameter of a getter and frees it with CoTaskMemFree. */
+  /**
+   * Reads an {@code LPWSTR} out parameter of a getter and frees it with CoTaskMemFree.
+   *
+   * @param a the arena that owns the native allocations
+   */
   private static String readString(MemorySegment comObj, int index, Arena a) throws Throwable {
     final var pString = a.allocate(ADDRESS);
     check(

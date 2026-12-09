@@ -57,6 +57,7 @@ final class WebKit6 {
   static final FunctionDescriptor LOAD_CHANGED_DESC =
       FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, ADDRESS);
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
   /** Lookup for {@code libwebkitgtk-6.0.so.4} */
@@ -309,6 +310,7 @@ final class WebKit6 {
   private static final MethodHandle WEBKIT_WEB_VIEW_SET_BACKGROUND_COLOR =
       downcall("webkit_web_view_set_background_color", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         LOOKUP
@@ -629,5 +631,6 @@ final class WebKit6 {
     }
   }
 
+  /** Not instantiable. */
   private WebKit6() {}
 }
