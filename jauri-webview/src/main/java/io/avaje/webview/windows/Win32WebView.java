@@ -161,6 +161,15 @@ public final class Win32WebView extends WebviewBase {
   private volatile int minW, minH, maxW, maxH;
   private int parentOffsetX, parentOffsetY;
   private volatile boolean firstNavigationDone;
+
+  /**
+   * The address Java asked for last, or {@code null} for HTML. WebView2's {@code get_Source} gives
+   * an empty string for {@code data:} pages, so this stands in for it.
+   */
+  private volatile String requestedUrl;
+
+  /** The address of the navigation that started last, the fallback when WebView2 gives no source. */
+  private volatile String lastStartedUri;
   private volatile boolean fullscreenActive;
   private int savedStyle;
   private final int[] savedRect = new int[4];
@@ -383,6 +392,7 @@ public final class Win32WebView extends WebviewBase {
 
   @Override
   protected void navigateImpl(String url) {
+    requestedUrl = url;
     webView2.navigate(url);
   }
 
@@ -395,7 +405,7 @@ public final class Win32WebView extends WebviewBase {
 
   @Override
   protected String getPageUrlImpl() {
-    return webView2.getSource();
+    return currentUrl();
   }
 
   @Override
@@ -514,6 +524,7 @@ public final class Win32WebView extends WebviewBase {
 
   @Override
   protected void setHtmlImpl(String html) {
+    requestedUrl = null;
     webView2.navigateToString(html);
   }
 
@@ -1261,7 +1272,25 @@ public final class Win32WebView extends WebviewBase {
         revealWindow();
       }
     }
-    firePageLoaded(webView2.getSource());
+    try {
+      // ICoreWebView2NavigationCompletedEventArgs: vtable[3] get_IsSuccess. A cancelled or failed
+      // navigation also completes, but loads no page.
+      try (var a = Arena.ofConfined()) {
+        final var success = a.allocate(JAVA_INT);
+        final var getIsSuccess =
+            Linker.nativeLinker()
+                .downcallHandle(
+                    Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+        final var _ = (int) getIsSuccess.invokeExact(args, success);
+        if (success.get(JAVA_INT, 0) == 0) {
+          return 0;
+        }
+      }
+      final var source = currentUrl();
+      firePageLoaded(source);
+    } catch (final Throwable t) {
+      log.log(ERROR, "NavigationCompleted handler failed", t);
+    }
     return 0;
   }
 
@@ -1297,7 +1326,9 @@ public final class Win32WebView extends WebviewBase {
   public int onNavigationStarting(MemorySegment self, MemorySegment sender, MemorySegment args) {
     try {
       // ICoreWebView2NavigationStartingEventArgs: vtable[3] get_Uri, vtable[8] put_Cancel
-      if (!fireNavigationRequested(argsUri(args))) {
+      final var uri = argsUri(args);
+      lastStartedUri = uri;
+      if (!fireNavigationRequested(uri)) {
         final var putCancel =
             Linker.nativeLinker()
                 .downcallHandle(
@@ -1375,6 +1406,24 @@ public final class Win32WebView extends WebviewBase {
     Win32.shellOpen(uri);
   }
 
+  /**
+   * Returns the address of the current page. {@code get_Source} can come back empty, for example
+   * for a {@code data:} page right after it loaded, so the address of the navigation Java asked for
+   * or that started last stands in.
+   */
+  private String currentUrl() {
+    final var source = webView2.getSource();
+    if (!source.isEmpty()) {
+      return source;
+    }
+    final var requested = requestedUrl;
+    if (requested != null) {
+      return requested;
+    }
+    final var started = lastStartedUri;
+    return started == null ? "" : started;
+  }
+
   private void revealWindow() {
     try {
       final var _ = (int) Win32.ShowWindow.invokeExact(hwnd, Win32.SW_SHOW);
@@ -1383,6 +1432,10 @@ public final class Win32WebView extends WebviewBase {
     } catch (final Throwable _) {
     }
     focusWebView2();
+    // The size was set while the window was hidden, before any listener could exist, and showing
+    // it sends no WM_SIZE. Report it now; fireResized skips a size it has already reported.
+    final var size = getSizeImpl();
+    fireResized(size.width(), size.height());
   }
 
   /** Converts physical pixels at the window's current DPI into logical (96 DPI) pixels. */

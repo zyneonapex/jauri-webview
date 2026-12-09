@@ -14,3 +14,6 @@ examples/hello-world-jex/libwebview.so
 
 jauri-webview/src/main/java/io/avaje/webview/Main.java
 jauri-*.tar
+jauri-*.bundle
+*-tests.bat
+test-*.txt

@@ -646,6 +646,11 @@ public abstract sealed class WebviewBase implements Webview
    * @param height the initial height in pixels
    */
   protected final void fireResized(int width, int height) {
+    if (resizeListeners.isEmpty()) {
+      // Nothing is recorded before the first listener, so it still gets the current size, e.g.
+      // when the window is revealed after the builder already sized it.
+      return;
+    }
     final var size = new WindowSize(width, height);
     if (size.equals(lastSize)) {
       return;
