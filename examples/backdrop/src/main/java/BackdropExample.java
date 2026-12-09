@@ -164,7 +164,7 @@ String HTML =
       document.getElementById('description').textContent = text[chosen];
       document.getElementById('attribute').textContent = value ? 'data-backdrop="' + value + '"' : '(not set)';
       document.getElementById('pageBackground').textContent = value ? 'transparent, the material shows through' : 'solid, there is no material';
-      document.getElementById('code').textContent = 'Webview.builder()\n    .backdrop(Backdrop.' + chosen + ')\n    .html(page)\n    .build();';
+      document.getElementById('code').textContent = ['Webview.builder()', '    .backdrop(Backdrop.' + chosen + ')', '    .html(page)', '    .build();'].join(String.fromCharCode(10));
     }
 
     // the library sets and removes data-backdrop, so the page only has to watch it
@@ -177,10 +177,13 @@ String HTML =
     document.getElementById('light').onclick = () => theme(false);
     document.getElementById('dark').onclick = () => theme(true);
 
+    refresh(); // shows data-backdrop at once, the list follows when Java has answered
     window.info().then(info => {
       supported = info.supported;
       document.getElementById('platform').textContent = info.platform + ', the window starts with AUTO';
       render();
+    }).catch(e => {
+      document.getElementById('platform').textContent = 'Could not ask Java: ' + e;
     });
   </script>
 </body>

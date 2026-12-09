@@ -598,6 +598,16 @@ public final class Win32WebView extends WebviewBase {
   }
 
   @Override
+  protected void nativeReplaceUserScripts(List<String> scripts) {
+    // Install first, remove after: a page that is created while this runs (each add pumps
+    // messages) must never find the bridge or the backdrop script missing.
+    final var stale = new ArrayList<>(scriptIds);
+    scriptIds.clear();
+    for (final String s : scripts) nativeAddUserScript(s);
+    for (final String id : stale) webView2.removeScriptToExecuteOnDocumentCreated(id);
+  }
+
+  @Override
   protected void nativeRemoveAllUserScripts() {
     for (final String id : scriptIds) webView2.removeScriptToExecuteOnDocumentCreated(id);
     scriptIds.clear();

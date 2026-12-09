@@ -1016,8 +1016,19 @@ public abstract sealed class WebviewBase implements Webview
 
   /** Re-installs all user scripts, e.g. after the bindings changed. */
   private void rebuildAllUserScripts() {
+    nativeReplaceUserScripts(userScripts);
+  }
+
+  /**
+   * Replaces the installed user scripts with {@code scripts}. The default removes first; a native
+   * view that keeps loading pages while this runs overrides it to install the new ones before it
+   * removes the old ones, so no page is created without them.
+   *
+   * @param scripts the scripts that should be installed afterwards
+   */
+  protected void nativeReplaceUserScripts(List<String> scripts) {
     nativeRemoveAllUserScripts();
-    for (final String s : userScripts) nativeAddUserScript(s);
+    for (final String s : scripts) nativeAddUserScript(s);
   }
 
   /** Route the page's console output to System.Logger. */
