@@ -162,6 +162,8 @@ public final class Win32WebView extends WebviewBase {
   private volatile int minW, minH, maxW, maxH;
   private int parentOffsetX, parentOffsetY;
   private volatile boolean firstNavigationDone;
+  private volatile boolean pageLoadedOnce;
+  private volatile boolean htmlNavigationStarted;
 
   /**
    * The address Java asked for last, or {@code null} for HTML. WebView2 can report a completed
@@ -390,6 +392,7 @@ public final class Win32WebView extends WebviewBase {
   @Override
   protected void navigateImpl(String url) {
     requestedUrl = url;
+    htmlNavigationStarted = false;
     webView2.navigate(url);
   }
 
@@ -596,9 +599,25 @@ public final class Win32WebView extends WebviewBase {
         pumpLoop(() -> done[0]);
       } finally {
         nestedPumpDepth--;
+        wakeUpAfterNestedPump();
       }
     } else {
       scriptDoneCallbacks.poll();
+    }
+  }
+
+  /**
+   * Tasks that were queued while a nested pump ran were not drained then (see {@link
+   * #msgWndProc}), and their wake-up message is gone. Asks for another one, or a task such as the
+   * close of the window would wait for a message that never comes.
+   */
+  private void wakeUpAfterNestedPump() {
+    if (nestedPumpDepth != 0 || pending.isEmpty() || windowDestroyed || hwndMsg == null) {
+      return;
+    }
+    try {
+      final var _ = (int) Win32.PostMessageW.invokeExact(hwndMsg, Win32.WM_APP, 0L, 0L);
+    } catch (final Throwable ignored) {
     }
   }
 
@@ -1566,9 +1585,17 @@ public final class Win32WebView extends WebviewBase {
         }
       }
       final var source = currentUrl();
-      if ("about:blank".equals(source) && !"about:blank".equals(requestedUrl)) {
+      // The page that was handed over as a string completes as about:blank too, but it did start
+      // as a data: address, which the initial blank page of WebView2 never does. And once a page
+      // has loaded, a blank one is a navigation of the page itself, not the initial page.
+      final var html = htmlNavigationStarted;
+      if ("about:blank".equals(source)
+          && !"about:blank".equals(requestedUrl)
+          && !html
+          && !pageLoadedOnce) {
         return 0; // the initial blank page of WebView2, not something the app loaded
       }
+      pageLoadedOnce = true;
       firePageLoaded(source);
     } catch (final Throwable t) {
       log.log(ERROR, "NavigationCompleted handler failed", t);
@@ -1610,6 +1637,9 @@ public final class Win32WebView extends WebviewBase {
       // ICoreWebView2NavigationStartingEventArgs: vtable[3] get_Uri, vtable[8] put_Cancel
       final var uri = argsUri(args);
       lastStartedUri = uri;
+      if (uri != null && uri.startsWith("data:")) {
+        htmlNavigationStarted = true;
+      }
       if (!fireNavigationRequested(uri)) {
         final var putCancel =
             Linker.nativeLinker()
@@ -1969,6 +1999,10 @@ public final class Win32WebView extends WebviewBase {
         }
         final var r = (int) Win32.GetMessageW.invokeExact(msg, MemorySegment.NULL, 0, 0);
         if (r <= 0 || msg.get(JAVA_INT, 8) == Win32.WM_QUIT) {
+          if (nestedPumpDepth > 0) {
+            // The quit is meant for the outer loop, which would wait for it forever
+            Win32.postQuitMessage(0);
+          }
           break;
         }
         final var _ = (int) Win32.TranslateMessage.invokeExact(msg);

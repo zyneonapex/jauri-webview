@@ -10,7 +10,6 @@ import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(60)
 class RememberWindowTest {
@@ -19,8 +18,35 @@ class RememberWindowTest {
     return dir.resolve(".jauri-webview").resolve("window-" + id + ".properties");
   }
 
+  /**
+   * A fresh data directory. WebView2 keeps its files locked for a moment after the window closed,
+   * on Windows, so {@code @TempDir} could not delete it and failed the test. Cleaning up is left
+   * to a best-effort attempt when the JVM ends.
+   */
+  private static Path dataDir() throws java.io.IOException {
+    final var dir = Files.createTempDirectory("jauri-remember");
+    Runtime.getRuntime()
+        .addShutdownHook(
+            new Thread(
+                () -> {
+                  try (var walk = Files.walk(dir)) {
+                    walk.sorted(java.util.Comparator.reverseOrder())
+                        .forEach(
+                            p -> {
+                              try {
+                                Files.deleteIfExists(p);
+                              } catch (final java.io.IOException ignored) {
+                              }
+                            });
+                  } catch (final java.io.IOException ignored) {
+                  }
+                }));
+    return dir;
+  }
+
   @Test
-  void sizeIsSavedOnCloseAndComesBack(@TempDir Path dir) throws Exception {
+  void sizeIsSavedOnCloseAndComesBack() throws Exception {
+    final var dir = dataDir();
     try (var w =
         Webview.builder()
             .width(500)
@@ -70,7 +96,8 @@ class RememberWindowTest {
   }
 
   @Test
-  void nothingIsWrittenWhenItIsSwitchedOff(@TempDir Path dir) throws Exception {
+  void nothingIsWrittenWhenItIsSwitchedOff() throws Exception {
+    final var dir = dataDir();
     try (var w =
         Webview.builder().dataDirectory(dir).rememberWindow(false).html("<body>x</body>").build()) {
       w.onPageLoaded(_ -> w.close());
@@ -80,7 +107,8 @@ class RememberWindowTest {
   }
 
   @Test
-  void aDamagedFileIsIgnored(@TempDir Path dir) throws Exception {
+  void aDamagedFileIsIgnored() throws Exception {
+    final var dir = dataDir();
     Files.createDirectories(file(dir, "bad").getParent());
     Files.writeString(file(dir, "bad"), "width=lots\nheight=x\n");
     final var seen = new AtomicReference<WindowSize>();
