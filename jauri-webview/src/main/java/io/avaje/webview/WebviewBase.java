@@ -145,8 +145,13 @@ public abstract sealed class WebviewBase implements Webview
   protected final boolean borderless;
   /** Whether a borderless window keeps its native outline. */
   protected final boolean outline;
-  /** Whether the window background is see-through. */
+  /**
+   * Whether the window background is see-through, because the app asked for it or because a
+   * backdrop needs it.
+   */
   protected final boolean transparent;
+  /** Whether the app itself asked for a transparent window, set by the builder. */
+  protected volatile boolean explicitTransparent;
   /** The native parent window, or NULL. */
   protected final MemorySegment parentWindow;
   /** Whether the parent follows the child while it is dragged. */
@@ -402,6 +407,96 @@ public abstract sealed class WebviewBase implements Webview
   @Override
   public void bind(@NonNull String name, @NonNull WebviewBinding handler) {
     register(name, adapt(handler));
+  }
+
+  /** The material that is shown now, on the UI thread only. */
+  private Backdrop shownBackdrop = Backdrop.NONE;
+  /** Index of the user script that sets {@code data-backdrop}, {@code -1} until one was needed. */
+  private int backdropScriptIdx = -1;
+
+  @Override
+  public void setBackdrop(@NonNull Backdrop first, @NonNull Backdrop... fallbacks) {
+    java.util.Objects.requireNonNull(first, "backdrop");
+    final var wishes = fallbacks.clone();
+    dispatchImpl(
+        () -> {
+          final var picked = WebviewUtil.pickBackdrop(first, wishes);
+          // One single material that is missing is a mistake worth a line. A list, AUTO and NONE
+          // are the way to ask "if there is one", and stay silent.
+          if (picked == Backdrop.NONE
+              && wishes.length == 0
+              && first != Backdrop.AUTO
+              && first != Backdrop.NONE) {
+            log.log(
+                WARNING,
+                "Backdrop {0} is not supported on this system, the window stays as it is",
+                first);
+          }
+          if (picked == shownBackdrop) {
+            return;
+          }
+          setBackdropImpl(picked);
+          shownBackdrop = picked;
+          updateBackdropScript(picked);
+        });
+  }
+
+  /**
+   * Draws {@code backdrop} behind the page, on the UI thread. Only called with a backdrop the
+   * system supports or with {@link Backdrop#NONE}, never with {@link Backdrop#AUTO}, which
+   * resolves to a material first, and never with the material that is already shown.
+   *
+   * @param backdrop the material, never {@code null}
+   */
+  protected abstract void setBackdropImpl(Backdrop backdrop);
+
+  /**
+   * Lets the page see the material in the {@code data-backdrop} attribute of {@code <html>}: in
+   * every page that loads from now on and in the one that is open.
+   */
+  private void updateBackdropScript(Backdrop backdrop) {
+    final var script = backdropScript(backdrop);
+    if (backdropScriptIdx < 0) {
+      backdropScriptIdx = userScripts.size();
+      userScripts.add(script);
+    } else {
+      userScripts.set(backdropScriptIdx, script);
+    }
+    rebuildAllUserScripts();
+    evalImpl(script);
+  }
+
+  /**
+   * The script that sets or removes {@code data-backdrop}. {@code <html>} may not exist yet when a
+   * document-start script runs, so it waits for it.
+   */
+  private static String backdropScript(Backdrop backdrop) {
+    final var value = backdrop == Backdrop.NONE ? "null" : jsonEscape(backdrop.attributeValue());
+    return """
+        (function(value) {
+          function apply() {
+            var root = document.documentElement;
+            if (!root) {
+              return false;
+            }
+            if (value === null) {
+              root.removeAttribute('data-backdrop');
+            } else {
+              root.setAttribute('data-backdrop', value);
+            }
+            return true;
+          }
+          if (!apply()) {
+            var observer = new MutationObserver(function() {
+              if (apply()) {
+                observer.disconnect();
+              }
+            });
+            observer.observe(document, { childList: true });
+          }
+        })(%s);
+        """
+        .formatted(value);
   }
 
   @Override
@@ -674,6 +769,10 @@ public abstract sealed class WebviewBase implements Webview
    * @param url the address to load
    */
   protected final void firePageLoaded(String url) {
+    // Safety net: the document-start script can miss a page, this one reaches the loaded page.
+    if (shownBackdrop != Backdrop.NONE) {
+      evalImpl(backdropScript(shownBackdrop));
+    }
     deliver(pageLoadedListeners, url);
   }
 

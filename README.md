@@ -37,7 +37,7 @@ try (Webview webview = Webview.builder().title("Hello").html("<h1>Hello World</h
 - **[JavaDoc](https://zyneonapex.github.io/jauri-webview/)**: the complete API, built on every `mvn package` / `mvn deploy`
   into the [`docs/`](docs) folder and served by GitHub Pages.
 - **This README**: guides with examples for every feature.
-- **[`examples/`](examples)**: small runnable apps (hello world, borderless and transparent windows, child windows, two way
+- **[`examples/`](examples)**: small runnable apps (hello world, borderless and transparent windows, the "Backdrop Lab" for Mica and macOS vibrancy, child windows, two way
   communication, a Vue todo app, an htmx app).
 - **[NEX App](https://github.com/nerotvlive/nex-app)**: a real application on Jauri Webview, with all backend calls on one
   `bindAsync` bridge and the frontend served from the app scheme, without any HTTP server.
@@ -76,7 +76,7 @@ The artifacts are in the Maven repository of Zyneon Studios.
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.38</version>
+    <version>0.39</version>
 </dependency>
 ```
 
@@ -88,7 +88,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.zyneonstudios.apex:jauri-webview:0.38")
+    implementation("com.zyneonstudios.apex:jauri-webview:0.39")
 }
 ```
 
@@ -194,6 +194,80 @@ Webview webview = Webview.builder()
 Combine with a page that only paints part of its area (e.g. `background: transparent` plus a
 `backdrop-filter: blur(...)` card) to get a native-looking translucent window. Usually paired with
 `borderless(true)` so there's no opaque title bar left behind.
+
+### System Backdrops (Mica, Acrylic, macOS vibrancy)
+
+A backdrop is a material the system draws behind the page, like Mica on Windows 11 or vibrancy on macOS. Pick it with
+the [`Backdrop`](https://zyneonapex.github.io/jauri-webview/io/avaje/webview/Backdrop.html) enum:
+
+```java
+Webview webview = Webview.builder()
+    .backdrop(Backdrop.AUTO)   // the best material of the platform, a plain window elsewhere
+    .html("<body>...</body>")  // html and body stay transparent, see below
+    .build();
+
+webview.setBackdrop(Backdrop.ACRYLIC); // change it at runtime, from any thread
+webview.setBackdrop(Backdrop.NONE);    // and take it away again
+```
+
+| Value | Platform | Result |
+|-------|----------|--------|
+| `NONE` | all | no material (default) |
+| `AUTO` | all | the best material of the platform: Mica on Windows 11, window vibrancy on macOS, nothing elsewhere |
+| `MICA` | Windows 11 | subtle wallpaper tint, for the main window |
+| `MICA_ALT` | Windows 11 22H2+ | stronger tint, as behind tabbed title bars |
+| `ACRYLIC` | Windows 11 22H2+ | blurred and frosted, for flyouts and menus |
+| `SIDEBAR` | macOS | source list and sidebar material, as in Finder |
+| `WINDOW_BACKGROUND` | macOS | ordinary window background, the macOS counterpart of Mica |
+| `UNDER_WINDOW` | macOS | a stronger blur of what is behind the window |
+| `HUD` | macOS | dark, translucent heads-up displays |
+| `POPOVER` | macOS | the material of popovers |
+
+**One call for every system.** Name the materials of several platforms in a row, the first one the system supports
+wins. Where none is available the window simply stays a normal one:
+
+```java
+Webview.builder().backdrop(Backdrop.MICA_ALT, Backdrop.MICA, Backdrop.WINDOW_BACKGROUND); // Windows, then macOS
+```
+
+Or use `Webview.platform()` (`WINDOWS`, `MACOS`, `LINUX`) and `Webview.isBackdropSupported(...)` to decide yourself,
+for example to switch off a material on one platform:
+
+```java
+var material = Webview.platform() == Platform.WINDOWS ? Backdrop.MICA : Backdrop.NONE;
+```
+
+**What a backdrop does for you**
+
+- It makes the web view transparent by itself, you do **not** need `transparent(true)`. If both are set, the backdrop
+  wins over `transparent(false)`.
+- It only does so where the system really draws the material. `backdrop(MICA)` on macOS or Linux does not make the
+  window transparent, and `backdrop(WINDOW_BACKGROUND)` does not on Windows (unless you set `transparent(true)`
+  yourself, which keeps its own meaning: see-through, without a material).
+- Where a single material is not available the library logs a warning and nothing else happens. A list, `AUTO` and
+  `NONE` never warn.
+- It works with the native title bar and with `borderless(true)` / `borderless(true, true)`.
+- `setBackdrop(NONE)` gives the window and the page their solid background back.
+
+**The page decides how it looks with the `data-backdrop` attribute.** While a material is shown `<html>` carries
+`data-backdrop="mica"` (the constant in lower case, with hyphens: `mica-alt`, `window-background`, ...), and no
+attribute without one. It follows `setBackdrop` at runtime, so one page can serve every system:
+
+```css
+html[data-backdrop] body { background: transparent; }       /* the material shows through */
+html:not([data-backdrop]) body { background: Canvas; }       /* no material: an ordinary page */
+```
+
+| Platform | Mica / Mica Alt / Acrylic | macOS materials |
+|----------|---------------------------|-----------------|
+| Windows 11 22H2 and newer | yes | no |
+| Windows 11 21H2 | `MICA` only | no |
+| Windows 10 | no | no |
+| macOS | no | yes (written, not yet verified on a Mac) |
+| Linux | no | no (the compositor decides about blur) |
+
+`NONE` and `AUTO` work everywhere. See the [`backdrop` example](examples/backdrop), the "Backdrop Lab", for a window
+that shows every material and which of them your system draws.
 
 ### Child Windows
 
@@ -513,6 +587,7 @@ This is what we changed or added; the commit history of this repository has the 
 | **Serving the frontend** | needs a local HTTP server (or `data:` / `setHTML`) | **App scheme**: `Builder.assets(...)` serves files from Java on all three platforms, like `tauri://`. No server, no open port |
 | **Browser data** | one shared profile for all apps (`%APPDATA%\avaje-webview` on Windows) | `Builder.dataDirectory(...)` gives every app its own local storage and cookies |
 | **Developer tools** | right click > Inspect only | `openDevTools()` opens the inspector from code, e.g. on F12 |
+| **System backdrop** | | `Builder.backdrop(...)` and `setBackdrop(...)`: Mica, Mica Alt and Acrylic on Windows 11, vibrancy materials on macOS, wish lists per platform, `Webview.platform()` and the `data-backdrop` attribute for the page |
 | **Window state** | maximize, unmaximize, fullscreen | additionally `isHidden` and `unminimizeWindow` (alias of `restoreWindow`), and the minimize/show/hide handling of upstream |
 | **Windows** | | fixed borderless window sizing and resource cleanup (window classes, COM objects, event handlers) |
 | **Linux** | | GTK window handling fixes (minimize, visibility), asset scheme on WebKitGTK |

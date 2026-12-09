@@ -22,6 +22,7 @@ import static io.avaje.webview.macos.ObjC.send0;
 import static io.avaje.webview.macos.ObjC.send1;
 import static io.avaje.webview.macos.ObjC.send2;
 import static io.avaje.webview.macos.ObjC.sendVoid0;
+import static io.avaje.webview.macos.ObjC.sendVoidLong;
 import static io.avaje.webview.macos.ObjC.sendVoid1;
 
 import java.lang.foreign.Arena;
@@ -43,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.avaje.webview.Backdrop;
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
@@ -644,6 +646,144 @@ public final class CocoaWebView extends WebviewBase {
     try (var a = Arena.ofConfined()) {
       sendVoid0(ucController, sel(a, "removeAllUserScripts"));
     }
+  }
+
+  /** The {@code NSVisualEffectView} behind the web view, or {@code null} without a backdrop. */
+  private MemorySegment effectView;
+
+  /**
+   * Shows a vibrancy material behind the page. An {@code NSVisualEffectView} sits right below the
+   * web view in the window's view tree and blurs what is behind the window, and the web view and
+   * the window are made see-through so it shows. {@code NONE} takes the view out again and
+   * restores an opaque window, unless the app asked for a transparent one.
+   */
+  @Override
+  protected void setBackdropImpl(Backdrop backdrop) {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      if (backdrop == Backdrop.NONE) {
+        removeEffectView(a);
+        setSeeThrough(a, explicitTransparent);
+        return;
+      }
+      setSeeThrough(a, true);
+      if (effectView == null) {
+        effectView = createEffectView(a);
+      }
+      // NSVisualEffectMaterial
+      sendVoidLong(effectView, sel(a, "setMaterial:"), materialOf(backdrop));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** The {@code NSVisualEffectMaterial} value of a macOS backdrop. */
+  private static long materialOf(Backdrop backdrop) {
+    return switch (backdrop) {
+      case POPOVER -> 6;
+      case SIDEBAR -> 7;
+      case WINDOW_BACKGROUND -> 12;
+      case HUD -> 13;
+      case UNDER_WINDOW -> 21;
+      default -> throw new IllegalArgumentException("Not a macOS backdrop: " + backdrop);
+    };
+  }
+
+  /**
+   * Creates the {@code NSVisualEffectView}, blending with what is behind the window, and puts it
+   * under the web view, which is the content view of the window, in the same parent.
+   */
+  private MemorySegment createEffectView(Arena a) throws Throwable {
+    final var cls = ObjC.getClass(a, "NSVisualEffectView");
+    if (cls.address() == 0) {
+      throw new IllegalStateException("NSVisualEffectView is not available");
+    }
+    final var frame = MacOSHelper.frame(wkWebView);
+    final var view =
+        (MemorySegment)
+            ObjC.MSG_SEND_INIT_WITH_FRAME.invokeExact(
+                send0(cls, sel(a, "alloc")),
+                sel(a, "initWithFrame:"),
+                frame[0],
+                frame[1],
+                frame[2],
+                frame[3]);
+    MacOSHelper.installFillAutoresizeMask(view);
+    // NSVisualEffectBlendingModeBehindWindow
+    sendVoidLong(view, sel(a, "setBlendingMode:"), 0L);
+    // addSubview:positioned:relativeTo: with NSWindowBelow (-1)
+    Linker.nativeLinker()
+        .downcallHandle(
+            MSG_SEND_ADDR,
+            FunctionDescriptor.ofVoid(
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.JAVA_LONG,
+                ValueLayout.ADDRESS))
+        .invokeExact(
+            send0(wkWebView, sel(a, "superview")),
+            sel(a, "addSubview:positioned:relativeTo:"),
+            view,
+            -1L,
+            wkWebView);
+    return view;
+  }
+
+  /** Takes the {@code NSVisualEffectView} out of the window and drops our reference to it. */
+  private void removeEffectView(Arena a) {
+    final var view = effectView;
+    effectView = null;
+    if (view != null) {
+      sendVoid0(view, sel(a, "removeFromSuperview"));
+      sendVoid0(view, sel(a, "release"));
+    }
+  }
+
+  /**
+   * Makes the window and the web view see-through, or opaque again. Without it the window paints
+   * its background and {@code WKWebView} its default white fill over whatever is behind.
+   *
+   * @param a the arena for the native allocations
+   * @param seeThrough {@code true} for a transparent window
+   */
+  private void setSeeThrough(Arena a, boolean seeThrough) throws Throwable {
+    final var linker = Linker.nativeLinker();
+    final var flag = seeThrough ? 0 : 1;
+    linker
+        .downcallHandle(
+            MSG_SEND_ADDR,
+            FunctionDescriptor.ofVoid(
+                ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))
+        .invokeExact(nsWindow, sel(a, "setOpaque:"), flag);
+    sendVoid1(
+        nsWindow,
+        sel(a, "setBackgroundColor:"),
+        send0(
+            ObjC.getClass(a, "NSColor"),
+            sel(a, seeThrough ? "clearColor" : "windowBackgroundColor")));
+    final var number =
+        (MemorySegment)
+            linker
+                .downcallHandle(
+                    MSG_SEND_ADDR,
+                    FunctionDescriptor.of(
+                        ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.ADDRESS,
+                        ValueLayout.JAVA_INT))
+                .invokeExact(ObjC.getClass(a, "NSNumber"), sel(a, "numberWithBool:"), flag);
+    linker
+        .downcallHandle(
+            MSG_SEND_ADDR,
+            FunctionDescriptor.ofVoid(
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS))
+        .invokeExact(wkWebView, sel(a, "setValue:forKey:"), number, nsString(a, "drawsBackground"));
   }
 
   @Override
@@ -1358,39 +1498,7 @@ public final class CocoaWebView extends WebviewBase {
       }
 
       if (transparent) {
-        final var boolMh =
-            Linker.nativeLinker()
-                .downcallHandle(
-                    MSG_SEND_ADDR,
-                    FunctionDescriptor.ofVoid(
-                        ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
-        boolMh.invokeExact(nsWindow, sel(a, "setOpaque:"), 0);
-        sendVoid1(
-            nsWindow,
-            sel(a, "setBackgroundColor:"),
-            send0(ObjC.getClass(a, "NSColor"), sel(a, "clearColor")));
-        // Otherwise WKWebView paints its default white fill over the transparency.
-        final var falseNum =
-            (MemorySegment)
-                Linker.nativeLinker()
-                    .downcallHandle(
-                        MSG_SEND_ADDR,
-                        FunctionDescriptor.of(
-                            ValueLayout.ADDRESS,
-                            ValueLayout.ADDRESS,
-                            ValueLayout.ADDRESS,
-                            ValueLayout.JAVA_INT))
-                    .invokeExact(ObjC.getClass(a, "NSNumber"), sel(a, "numberWithBool:"), 0);
-        Linker.nativeLinker()
-            .downcallHandle(
-                MSG_SEND_ADDR,
-                FunctionDescriptor.ofVoid(
-                    ValueLayout.ADDRESS,
-                    ValueLayout.ADDRESS,
-                    ValueLayout.ADDRESS,
-                    ValueLayout.ADDRESS))
-            .invokeExact(
-                wkWebView, sel(a, "setValue:forKey:"), falseNum, nsString(a, "drawsBackground"));
+        setSeeThrough(a, true);
       }
 
       if (parentWindow.address() != 0) {

@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.avaje.webview.Backdrop;
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
@@ -434,6 +435,10 @@ public final class GtkWebView extends WebviewBase {
     }
     WebKit6.webkitUcmRemoveAllScripts(ucManager);
   }
+
+  /** Linux has no system material to ask for, the compositor decides about blur. */
+  @Override
+  protected void setBackdropImpl(Backdrop backdrop) {}
 
   @Override
   public void setDarkAppearance(boolean shouldAppearDark) {

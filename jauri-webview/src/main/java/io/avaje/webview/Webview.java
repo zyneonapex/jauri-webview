@@ -52,6 +52,38 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
+   * Tells whether this system draws {@code backdrop}. {@link Backdrop#NONE} is always supported,
+   * and {@link Backdrop#AUTO} is too, since it falls back to no material.
+   *
+   * <p>Apps can use it to pick a look of their own where there is no material:
+   *
+   * <pre>{@code
+   * var material = Webview.isBackdropSupported(Backdrop.MICA);
+   * Webview.builder().backdrop(Backdrop.AUTO).html(material ? transparentPage : solidPage);
+   * }</pre>
+   *
+   * <p>Pages can also tell for themselves, see the {@code data-backdrop} attribute of {@link
+   * Builder#backdrop(Backdrop, Backdrop...)}.
+   *
+   * @param backdrop the material to ask about
+   * @return {@code true} if the window shows it, {@code false} if it would be ignored
+   */
+  static boolean isBackdropSupported(@NonNull Backdrop backdrop) {
+    return WebviewUtil.backdropSupported(backdrop);
+  }
+
+  /**
+   * Returns the operating system family of this JVM, so apps do not have to parse {@code os.name}.
+   * To ask what the system can do, such as drawing a material, use the matching query like {@link
+   * #isBackdropSupported(Backdrop)} instead, because versions of one platform differ.
+   *
+   * @return the platform, never {@code null}
+   */
+  static Platform platform() {
+    return Platform.current();
+  }
+
+  /**
    * Returns the origin under which the pages of an app scheme load on this platform: {@code
    * <scheme>://localhost} on Linux and macOS, {@code https://<scheme>.localhost} on Windows, where
    * WebView2 serves the scheme through an intercepted virtual host.
@@ -293,6 +325,29 @@ public interface Webview extends Closeable, Runnable {
    * @param shouldAppearDark {@code true} for dark mode, {@code false} for light mode
    */
   void setDarkAppearance(boolean shouldAppearDark);
+
+  /**
+   * Changes the system material behind the page, for example from {@link Backdrop#MICA} to {@link
+   * Backdrop#ACRYLIC}, or removes it with {@link Backdrop#NONE}. The call is queued like the other
+   * window calls and works from any thread.
+   *
+   * <p>Name the materials of several platforms to get a native look on each: the first the system
+   * supports wins, {@code setBackdrop(MICA, WINDOW_BACKGROUND)} gives Mica on Windows 11, window
+   * vibrancy on macOS and no material elsewhere.
+   *
+   * <p>A backdrop makes the web view transparent. The page has to leave its own background
+   * transparent, or it covers the material. {@link Backdrop#NONE} takes the transparency back
+   * unless the window was built with {@link Builder#transparent(boolean)}. The {@code
+   * data-backdrop} attribute of the page follows the change.
+   *
+   * <p>If you ask for one single material that the system does not have, the call is ignored with
+   * a warning in the log, see {@link #isBackdropSupported(Backdrop)}. A list, {@link
+   * Backdrop#AUTO} and {@link Backdrop#NONE} never warn.
+   *
+   * @param first the material to show, or the first choice
+   * @param fallbacks the choices after it, tried in order
+   */
+  void setBackdrop(@NonNull Backdrop first, @NonNull Backdrop... fallbacks);
 
   /**
    * Maximizes the webview window to fill the screen.
@@ -706,6 +761,40 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder transparent(boolean transparent);
+
+    /**
+     * Shows a system material behind the page, like Mica on Windows 11 or vibrancy on macOS.
+     * Defaults to {@link Backdrop#NONE}.
+     *
+     * <p>Name the materials of several platforms to get a native look on each: the first the system
+     * supports wins. {@code backdrop(MICA, WINDOW_BACKGROUND)} gives Mica on Windows 11, window
+     * vibrancy on macOS and a plain window elsewhere. {@link Backdrop#AUTO} stands for the best
+     * material of the platform and is the short way to ask for a native look.
+     *
+     * <p>A backdrop makes the web view transparent by itself, so {@link #transparent(boolean)}
+     * needs no extra call, and it wins over {@code transparent(false)}. Where the system has no
+     * material from the list, the window is built as without a backdrop (not transparent either),
+     * so the page keeps an ordinary background there. Asking for one single material that is
+     * missing logs a warning, a list, {@code AUTO} and {@code NONE} do not. Check {@link
+     * Webview#isBackdropSupported(Backdrop)} to choose another look.
+     *
+     * <p>The page must keep {@code html} and {@code body} transparent in CSS, or it hides the
+     * material. While a material is shown, {@code <html>} carries the attribute {@code
+     * data-backdrop="mica"} (the constant in lower case with hyphens, for example {@code
+     * mica-alt} or {@code window-background}), and no attribute without one. The CSS can use it to
+     * keep one page for all systems:
+     *
+     * <pre>{@code
+     * html[data-backdrop] body { background: transparent; }
+     * html:not([data-backdrop]) body { background: #1e1e1e; }
+     * }</pre>
+     *
+     * @param first the material, or the first choice
+     * @param fallbacks the choices after it, tried in order
+     * @return this builder
+     * @see Backdrop
+     */
+    Builder backdrop(@NonNull Backdrop first, @NonNull Backdrop... fallbacks);
 
     /**
      * Serves pages and files of an app scheme from Java instead of an HTTP server, like {@code

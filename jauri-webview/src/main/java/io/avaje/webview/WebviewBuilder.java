@@ -34,6 +34,12 @@ final class WebviewBuilder implements Builder {
   private boolean moveParentWithChild;
   /** Whether the window background is see-through. */
   private boolean transparent;
+  /** The material behind the page, never {@code null}. */
+  private Backdrop backdrop = Backdrop.NONE;
+  /** The choices after {@link #backdrop}, in order. */
+  private Backdrop[] backdropFallbacks = new Backdrop[0];
+  /** Whether the window is built transparent: asked for, or needed by a backdrop. */
+  private boolean transparentWindow;
   private boolean showOnFirstLoad = true;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
   /** The custom scheme served by {@link #assetHandler}, or {@code null} without app scheme. */
@@ -175,6 +181,13 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder backdrop(Backdrop first, Backdrop... fallbacks) {
+    this.backdrop = java.util.Objects.requireNonNull(first, "backdrop");
+    this.backdropFallbacks = fallbacks.clone();
+    return this;
+  }
+
+  @Override
   public WebviewBuilder assets(String scheme, WebviewAssetHandler handler) {
     final var checked = WebviewUtil.checkScheme(scheme);
     if (!WebviewUtil.assetsSupported()) {
@@ -199,14 +212,22 @@ final class WebviewBuilder implements Builder {
 
   @Override
   public Webview build() {
+    // A backdrop needs a see-through page. Only where the system draws it though, or a window
+    // without material would show the desktop through the page.
+    final var material = WebviewUtil.pickBackdrop(backdrop, backdropFallbacks);
+    transparentWindow = transparent || material != Backdrop.NONE;
     final WebviewBase view = createForPlatform();
     view.developerTools = enableDeveloperTools;
+    view.explicitTransparent = transparent;
     if (assetHandler != null) {
       view.registerAssets(assetScheme, assetHandler);
     }
     if (!showOnFirstLoad) {
       // Recorded before the first load is queued, so that load never reveals the window.
       view.hideWindow();
+    }
+    if (backdrop != Backdrop.NONE) {
+      view.setBackdrop(backdrop, backdropFallbacks);
     }
     if (title != null) {
       view.setTitle(title);
@@ -255,7 +276,7 @@ final class WebviewBuilder implements Builder {
           height,
           borderless,
           outline,
-          transparent,
+          transparentWindow,
           parent,
           moveParentWithChild,
           dataDirectory);
@@ -268,7 +289,7 @@ final class WebviewBuilder implements Builder {
           height,
           borderless,
           outline,
-          transparent,
+          transparentWindow,
           parent,
           moveParentWithChild,
           assetScheme,
@@ -282,7 +303,7 @@ final class WebviewBuilder implements Builder {
           height,
           borderless,
           outline,
-          transparent,
+          transparentWindow,
           parent,
           moveParentWithChild,
           dataDirectory);

@@ -43,6 +43,62 @@ final class WebviewUtil {
     return os.contains("linux") || os.contains("win") || os.contains("mac");
   }
 
+  /**
+   * Tells whether the platform draws {@code backdrop}; {@code NONE} and {@code AUTO} always count,
+   * as {@code AUTO} falls back to no material.
+   */
+  static boolean backdropSupported(Backdrop backdrop) {
+    java.util.Objects.requireNonNull(backdrop, "backdrop");
+    return switch (backdrop) {
+      case NONE, AUTO -> true;
+      case MICA, MICA_ALT, ACRYLIC ->
+          Platform.current() == Platform.WINDOWS
+              && io.avaje.webview.windows.Win32WebView.backdropSupported(backdrop);
+      case SIDEBAR, WINDOW_BACKGROUND, UNDER_WINDOW, HUD, POPOVER ->
+          Platform.current() == Platform.MACOS;
+    };
+  }
+
+  /** The material {@link Backdrop#AUTO} stands for here, or {@code NONE} if there is none. */
+  static Backdrop bestBackdrop() {
+    return switch (Platform.current()) {
+      case WINDOWS -> backdropSupported(Backdrop.MICA) ? Backdrop.MICA : Backdrop.NONE;
+      case MACOS -> Backdrop.WINDOW_BACKGROUND;
+      case LINUX, OTHER -> Backdrop.NONE;
+    };
+  }
+
+  /**
+   * Picks the material to show from a list of wishes: the first the system supports. {@code AUTO}
+   * stands for the best material of the platform and is skipped where there is none. A plain {@code
+   * NONE} ends the search with no material.
+   *
+   * @param first the first wish
+   * @param fallbacks the wishes after it, in order
+   * @return the material to show, {@code NONE} if the system supports none of them
+   */
+  static Backdrop pickBackdrop(Backdrop first, Backdrop... fallbacks) {
+    java.util.Objects.requireNonNull(first, "backdrop");
+    for (final var fallback : fallbacks) {
+      java.util.Objects.requireNonNull(fallback, "backdrop");
+    }
+    var wish = first;
+    var next = 0;
+    for (; ; ) {
+      if (wish == Backdrop.NONE) {
+        return Backdrop.NONE;
+      }
+      final var candidate = wish == Backdrop.AUTO ? bestBackdrop() : wish;
+      if (candidate != Backdrop.NONE && backdropSupported(candidate)) {
+        return candidate;
+      }
+      if (next >= fallbacks.length) {
+        return Backdrop.NONE;
+      }
+      wish = fallbacks[next++];
+    }
+  }
+
   /** Returns the origin the pages of an app scheme are loaded from. */
   static String assetOrigin(String scheme) {
     final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);

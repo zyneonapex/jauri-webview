@@ -43,6 +43,8 @@ final class Win32 {
   /** Symbol lookup of the native library {@code kernel32}. */
   private static final SymbolLookup KERNEL32 =
       SymbolLookup.libraryLookup("kernel32", Arena.global());
+  /** Symbol lookup of the native library {@code ntdll}. */
+  private static final SymbolLookup NTDLL = SymbolLookup.libraryLookup("ntdll", Arena.global());
   /** Symbol lookup of the native library {@code dwmapi}. */
   private static final SymbolLookup DWMAPI = SymbolLookup.libraryLookup("dwmapi", Arena.global());
   /** Symbol lookup of the native library {@code advapi32}. */
@@ -132,15 +134,22 @@ final class Win32 {
   /** Win32 constant {@code DWMWA_USE_IMMERSIVE_DARK_MODE}. */
   static final int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
-  // Mica / System Backdrop Constants
-  /** Win32 constant {@code DWMWA_SYSTEMBACKDROP_TYPE}. */
+  /** {@code DWMWA_SYSTEMBACKDROP_TYPE}, the backdrop attribute of Windows 11 22H2 (build 22621). */
   static final int DWMWA_SYSTEMBACKDROP_TYPE = 38;
-  /** Win32 constant {@code DWMSBT_MAINWINDOW}. */
-  static final int DWMSBT_MAINWINDOW = 2;
-  /** Win32 constant {@code DWMSBT_TABBEDWINDOW}. */
-  static final int DWMSBT_TABBEDWINDOW = 4;
-  /** Win32 constant {@code DWMWA_MICA_EFFECT}. */
+  /** {@code DWMWA_MICA_EFFECT}, the undocumented Mica switch of Windows 11 21H2 (build 22000). */
   static final int DWMWA_MICA_EFFECT = 1029;
+  /** {@code DWM_SYSTEMBACKDROP_TYPE}: no material. */
+  static final int DWMSBT_NONE = 1;
+  /** {@code DWM_SYSTEMBACKDROP_TYPE}: Mica. */
+  static final int DWMSBT_MAINWINDOW = 2;
+  /** {@code DWM_SYSTEMBACKDROP_TYPE}: Acrylic. */
+  static final int DWMSBT_TRANSIENTWINDOW = 3;
+  /** {@code DWM_SYSTEMBACKDROP_TYPE}: Mica Alt. */
+  static final int DWMSBT_TABBEDWINDOW = 4;
+  /** First Windows 11 build, the one with the legacy Mica switch. */
+  static final int BUILD_WINDOWS_11 = 22000;
+  /** First build with {@link #DWMWA_SYSTEMBACKDROP_TYPE}, Windows 11 22H2. */
+  static final int BUILD_SYSTEM_BACKDROP = 22621;
 
   /** Win32 constant {@code DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_WIN11}. */
   static final int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_WIN11 = 19;
@@ -583,6 +592,28 @@ final class Win32 {
           FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
 
   /**
+   * {@code DwmExtendFrameIntoClientArea(hwnd, pMarInset) -> HRESULT}
+   *
+   * <p>Lets the frame, and with it the system backdrop, reach into the client area. {@code
+   * pMarInset} points to a {@code MARGINS} of four ints; {@code -1} everywhere extends it over the
+   * whole window.
+   */
+  static final MethodHandle DwmExtendFrameIntoClientArea =
+      downcall(
+          DWMAPI,
+          "DwmExtendFrameIntoClientArea",
+          FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+
+  /**
+   * {@code RtlGetVersion(lpVersionInformation) -> NTSTATUS}
+   *
+   * <p>Reports the real Windows version. Unlike {@code GetVersionEx} it is not capped by the
+   * application manifest.
+   */
+  static final MethodHandle RtlGetVersion =
+      downcall(NTDLL, "RtlGetVersion", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+
+  /**
    * {@code RegOpenKeyExW(hKey, lpSubKey, ulOptions, samDesired, phkResult) -> LSTATUS}
    *
    * <p>Opens a registry key for reading.
@@ -908,28 +939,102 @@ final class Win32 {
     }
   }
 
+  /** The Windows build number, {@code 0} until read. */
+  private static volatile int buildNumber;
+
   /**
-   * Applies the Mica system backdrop DWM attribute on {@code hwnd}. Tries the modern backdrop type
-   * attribute (Windows 11 22H2+) first; if that returns a non-zero HRESULT, falls back to the legacy
-   * Mica effect attribute (Windows 11 21H2).
+   * Returns the build number of Windows, for example {@code 22631} for Windows 11 23H2. Read once
+   * through {@code RtlGetVersion}.
+   *
+   * @return the build number, or {@code 0} if the system does not tell
    */
-  static void applyMica(MemorySegment hwnd) {
-    try (var a = Arena.ofConfined()) {
-      final var val = a.allocate(JAVA_INT);
-
-      val.set(JAVA_INT, 0, DWMSBT_MAINWINDOW);
-      var hr =
-        (int)
-          DwmSetWindowAttr.invokeExact(
-            hwnd, DWMWA_SYSTEMBACKDROP_TYPE, val, (int) JAVA_INT.byteSize());
-
-      if (hr != 0) {
-        val.set(JAVA_INT, 0, 1);
-        final var _ =
-          (int)
-            DwmSetWindowAttr.invokeExact(
-              hwnd, DWMWA_MICA_EFFECT, val, (int) JAVA_INT.byteSize());
+  static int buildNumber() {
+    var build = buildNumber;
+    if (build == 0) {
+      try (var a = Arena.ofConfined()) {
+        // OSVERSIONINFOW: size, major, minor, build, platform id, then a 128 wchar service pack
+        final var info = a.allocate(276);
+        info.set(JAVA_INT, 0, 276);
+        if ((int) RtlGetVersion.invokeExact(info) == 0) {
+          build = info.get(JAVA_INT, 12);
+        }
+      } catch (final Throwable t) {
+        build = 0;
       }
+      buildNumber = build;
+    }
+    return build;
+  }
+
+  /**
+   * Tells whether this Windows draws {@code backdrop}.
+   *
+   * @param backdrop the material
+   * @return {@code true} for {@code NONE}, for everything on Windows 11 22H2 or newer, and for Mica
+   *     on Windows 11 21H2
+   */
+  static boolean backdropSupported(io.avaje.webview.Backdrop backdrop) {
+    return switch (backdrop) {
+      case NONE -> true;
+      case AUTO, MICA -> buildNumber() >= BUILD_WINDOWS_11;
+      case MICA_ALT, ACRYLIC -> buildNumber() >= BUILD_SYSTEM_BACKDROP;
+      default -> false; // the macOS materials
+    };
+  }
+
+  /**
+   * Shows a system backdrop behind {@code hwnd}. Windows 11 22H2 and newer take the backdrop type
+   * attribute, Windows 11 21H2 only has the legacy Mica switch. In both cases the frame is
+   * extended over the whole client area, because the material otherwise stays in the title bar.
+   *
+   * @param hwnd the window
+   * @param backdrop the material, {@code NONE} removes it
+   * @return {@code false} if Windows rejected the attribute, {@code true} once it is in place
+   */
+  static boolean applyBackdrop(MemorySegment hwnd, io.avaje.webview.Backdrop backdrop) {
+    final var build = buildNumber();
+    try (var a = Arena.ofConfined()) {
+      final var value = a.allocate(JAVA_INT);
+      final int hr;
+      if (build >= BUILD_SYSTEM_BACKDROP) {
+        value.set(
+            JAVA_INT,
+            0,
+            switch (backdrop) {
+              case NONE -> DWMSBT_NONE;
+              case AUTO, MICA -> DWMSBT_MAINWINDOW;
+              case MICA_ALT -> DWMSBT_TABBEDWINDOW;
+              case ACRYLIC -> DWMSBT_TRANSIENTWINDOW;
+              default -> DWMSBT_NONE; // the macOS materials never get here
+            });
+        hr =
+            (int)
+                DwmSetWindowAttr.invokeExact(
+                    hwnd, DWMWA_SYSTEMBACKDROP_TYPE, value, (int) JAVA_INT.byteSize());
+      } else if (build >= BUILD_WINDOWS_11
+          && (backdrop == io.avaje.webview.Backdrop.NONE
+              || backdrop == io.avaje.webview.Backdrop.AUTO
+              || backdrop == io.avaje.webview.Backdrop.MICA)) {
+        value.set(JAVA_INT, 0, backdrop == io.avaje.webview.Backdrop.NONE ? 0 : 1);
+        hr =
+            (int)
+                DwmSetWindowAttr.invokeExact(
+                    hwnd, DWMWA_MICA_EFFECT, value, (int) JAVA_INT.byteSize());
+      } else {
+        return backdrop == io.avaje.webview.Backdrop.NONE;
+      }
+      if (hr != 0) {
+        return false;
+      }
+      // MARGINS{cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight}
+      final var margins = a.allocate(16);
+      final var inset = backdrop == io.avaje.webview.Backdrop.NONE ? 0 : -1;
+      for (var i = 0; i < 4; i++) {
+        margins.set(JAVA_INT, i * 4L, inset);
+      }
+      final var _ = (int) DwmExtendFrameIntoClientArea.invokeExact(hwnd, margins);
+      final var _ = (int) InvalidateRect.invokeExact(hwnd, MemorySegment.NULL, 0);
+      return true;
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }

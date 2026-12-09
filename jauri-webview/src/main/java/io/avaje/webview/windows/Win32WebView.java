@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
 
+import io.avaje.webview.Backdrop;
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
@@ -240,12 +241,6 @@ public final class Win32WebView extends WebviewBase {
         throw new RuntimeException(t);
       }
     }
-    /* TODO implement mica correctly
-    try {
-      Win32.applyMica(hwnd);
-    } catch (Exception e) {
-      System.err.println("Failed to apply Mica effect (is it unsupported on current OS?): " + e.getMessage());
-    }*/
   }
 
   @Override
@@ -418,6 +413,36 @@ public final class Win32WebView extends WebviewBase {
       settings.putUserAgent(userAgent);
     } finally {
       settings.release();
+    }
+  }
+
+  /**
+   * Tells whether this Windows draws {@code backdrop}, see {@link Webview#isBackdropSupported}.
+   *
+   * @param backdrop the material
+   * @return {@code true} if it is shown
+   */
+  public static boolean backdropSupported(Backdrop backdrop) {
+    return Win32.backdropSupported(backdrop);
+  }
+
+  /**
+   * Shows the material through DWM and makes the page see-through, so the page does not hide it.
+   * Without a material the page gets its white background back, unless the app asked for a
+   * transparent window itself.
+   */
+  @Override
+  protected void setBackdropImpl(Backdrop backdrop) {
+    if (closed || windowDestroyed || hwnd == null || hwnd.address() == 0) {
+      return;
+    }
+    if (!Win32.applyBackdrop(hwnd, backdrop)) {
+      log.log(ERROR, "Windows rejected the backdrop {0}", backdrop);
+      return;
+    }
+    if (controller != null) {
+      controller.putDefaultBackgroundColor(
+          backdrop != Backdrop.NONE || explicitTransparent ? 0 : 0xFFFFFFFF);
     }
   }
 
