@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.avaje</groupId>
         <artifactId>examples</artifactId>
-        <version>0.41</version>
+        <version>0.42</version>
     </parent>
 
     <artifactId>window-lab</artifactId>
