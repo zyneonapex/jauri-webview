@@ -64,6 +64,18 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
+   * Opens {@code uri} in the user's default browser, or in their mail client for a {@code mailto:}
+   * link.
+   *
+   * @param uri an {@code http}, {@code https} or {@code mailto} URI
+   * @throws IllegalArgumentException for any other kind of URI
+   * @throws UncheckedIOException if the operating system couldn't be asked to open it
+   */
+  static void openExternal(@NonNull URI uri) {
+    WebviewUtil.openExternal(uri);
+  }
+
+  /**
    * Returns the native window handle/pointer.
    *
    * <p>Direct access to native memory. Only worth reaching for when integrating with another
@@ -88,11 +100,36 @@ public interface Webview extends Closeable, Runnable {
   void navigate(@Nullable String url);
 
   /**
+   * Returns the URL of the current page.
+   *
+   * @implNote Content from {@link #setHTML(String)} appears as {@code "about:blank"} for it.
+   * @return the URL, or an empty string if nothing has loaded yet
+   */
+  String getPageUrl();
+
+  /**
+   * Sets the {@code User-Agent} that the page's requests send. Applies from the next page load.
+   *
+   * @param userAgent the full user agent string
+   * @see Builder#userAgent(String)
+   */
+  void setUserAgent(@NonNull String userAgent);
+
+  /**
    * Sets the title of the native window.
    *
    * @param title the window title
    */
   void setTitle(@NonNull String title);
+
+  /**
+   * Hides the window's contents from screen capture, so screenshots, recordings, and screen shares see a blank area instead.
+   *
+   * @implNote Does nothing on linux.
+   * @param enabled {@code true} to hide the window from capture, {@code false} to allow it again
+   * @see Builder#contentProtection(boolean)
+   */
+  void setContentProtection(boolean enabled);
 
   /**
    * Sets the minimum window dimensions.
@@ -147,9 +184,34 @@ public interface Webview extends Closeable, Runnable {
   /**
    * Evaluates the provided JavaScript string immediately in the current context.
    *
+   * <p>Nothing comes back from the script. Use {@link #evalResult} when you need a value.
+   *
    * @param script the JavaScript source code to execute
    */
   void eval(@NonNull String script);
+
+  /**
+   * Evaluates a JavaScript expression in the current page and returns its value.
+   *
+   * <p>You can use {@code await} in the expression, and if it returns a {@code Promise} the future
+   * waits for it. The value comes back as JSON from {@code JSON.stringify}, and {@code undefined}
+   * comes back as {@code "null"}.
+   *
+   * {@snippet :
+   * webview.evalResult("document.title")
+   *     .thenAccept(title -> System.out.println(title)); // "My App" with its JSON quotes
+   * webview.evalResult("await fetch('/status').then(r => r.json())")
+   *     .thenAccept(json -> System.out.println(json));
+   * }
+   *
+   * <p>The future completes on the UI thread, so {@code get()} and {@code join()} will throw {@link
+   * IllegalStateException} if called on the UI thread.
+   *
+   * @param expression a single JavaScript expression, such as {@code "document.title"}. To run
+   *     several statements, wrap them in an IIFE.
+   * @return a future holding the result as JSON
+   */
+  CompletableFuture<String> evalResult(@NonNull String expression);
 
   /**
    * Binds a Java callback to a global JavaScript function.
@@ -275,27 +337,6 @@ public interface Webview extends Closeable, Runnable {
   Webview unminimizeWindow();
 
   /**
-   * Reports whether the webview window is currently minimized.
-   *
-   * @return {@code true} if the window is minimized
-   */
-  boolean isMinimized();
-
-  /**
-   * Restores a hidden webview window back to its prior size and position.
-   *
-   * @return this Webview instance for chaining
-   */
-  Webview showWindow();
-
-  /**
-   * Hides the webview window.
-   *
-   * @return this Webview instance for chaining
-   */
-  Webview hideWindow();
-
-  /**
    * Reports whether the webview window is currently hidden.
    *
    * @return {@code true} if the window is hidden
@@ -309,12 +350,12 @@ public interface Webview extends Closeable, Runnable {
    * <p>Call this from a binding invoked on {@code mousedown} over a custom draggable area (e.g. a
    * custom title bar) to make that area drag the window.
    *
-   * <pre>{@code
+   * {@snippet :
    * webview.bind("startDrag", req -> {
    *   webview.startWindowDrag();
    *   return null;
    * });
-   * }</pre>
+   * }
    */
   void startWindowDrag();
 
@@ -331,6 +372,129 @@ public interface Webview extends Closeable, Runnable {
    * @param uri location of the icon file
    */
   void setIcon(URI uri);
+
+  /**
+   * Hides the window without closing it. The page keeps running, and {@link #showWindow()} brings
+   * the window back.
+   *
+   * @return this Webview instance for chaining
+   */
+  Webview hideWindow();
+
+  /**
+   * Shows the window if the window is hidden.
+   *
+   * @return this Webview instance for chaining
+   * @see Builder#showOnFirstLoad(boolean)
+   */
+  Webview showWindow();
+
+  /**
+   * Restores the window after it was minimized.
+   *
+   * @return this Webview instance for chaining
+   */
+  Webview restoreWindow();
+
+  /**
+   * Returns whether the window is minimized.
+   *
+   * @return {@code true} if the window is minimized
+   * @implNote On Linux this may always return {@code false}, because many Wayland compositors
+   *     don't tell applications when they are minimized.
+   */
+  boolean isMinimized();
+
+  /**
+   * Leaves fullscreen and puts the window back how it was before.
+   *
+   * @return this Webview instance for chaining
+   */
+  Webview exitFullscreen();
+
+  /**
+   * Returns whether the window is fullscreen.
+   *
+   * @return {@code true} if the window is fullscreen
+   */
+  boolean isFullscreen();
+
+  /**
+   * Brings the window to the front and gives it keyboard focus, restoring it first if minimized.
+   *
+   * @return this Webview instance for chaining
+   * @implNote Operating systems don't let applications steal focus freely. If another
+   *     application is in use, the window may just flash in the taskbar or bounce in the dock.
+   */
+  Webview focusWindow();
+
+  /**
+   * Returns the size of the window's content area, the same size {@link #setSize(int, int)}
+   * sets.
+   *
+   * @return the content size
+   */
+  WindowSize getSize();
+
+  /**
+   * Adds a check that runs when the user tries to close the window. Return {@code false} to keep
+   * the window open, for example to ask the user whether they really want to close.
+   *
+   * <p>Calling {@link #close()} never runs this check.
+   *
+   * @param allowClose returns {@code true} to let the window close
+   */
+  void onCloseRequested(@NonNull BooleanSupplier allowClose);
+
+  /**
+   * Adds a listener that's called when the content size changes, whether the user resized the
+   * window, it was maximized, or you called {@link #setSize(int, int)}.
+   *
+   * @param listener receives the new content size
+   */
+  void onResize(@NonNull Consumer<WindowSize> listener);
+
+  /**
+   * Adds a listener that's called when the window gains or loses keyboard focus.
+   *
+   * @param listener receives {@code true} on focus and {@code false} on blur
+   */
+  void onFocusChanged(@NonNull Consumer<Boolean> listener);
+
+  /**
+   * Adds a listener that's called every time a page finishes loading, whether from {@link
+   * #navigate(String)}, {@link #setHTML(String)}, or the user following a link.
+   *
+   * @param listener receives the URL of the loaded page
+   */
+  void onPageLoaded(@NonNull Consumer<String> listener);
+
+  /**
+   * Adds a check that runs before the page navigates, whether the user clicked a link, a script
+   * changed {@code location}, a form was submitted, or a server redirected. Return {@code false} to
+   * cancel the navigation and stay on the current page. The check runs on the UI thread, so it
+   * needs to return quickly.
+   *
+   * <p>Iframes are checked too, so an allowlist needs to include anything the page embeds.
+   *
+   * <p>Navigations started with {@link #navigate(String)} or {@link #setHTML(String)} do not trigger
+   * this check.
+   *
+   * @param allow returns {@code true} to let the navigation go ahead based on the provided url
+   */
+  void onNavigate(@NonNull Predicate<String> allow);
+
+  /**
+   * Adds a listener that's called when the page asks for a new window, through a {@code
+   * target="_blank"} link or {@code window.open}. The webview never opens a popup window itself.
+   *
+   * <p>Without any listener, links open in the default browser or mail client. Adding a listener
+   * replaces that default, so you can open the URL in another {@code Webview}, in this one, or not
+   * at all. Runs on the UI thread.
+   *
+   * @param listener receives the URL the page wanted to open
+   */
+  void onNewWindow(@NonNull Consumer<String> listener);
 
   /** Interface for configuring and instantiating {@link Webview} instances. */
   public interface Builder {
@@ -398,6 +562,26 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder navigate(String url);
+
+    /**
+     * Sets the {@code User-Agent} used from the first page load onwards. Defaults to the one the
+     * platform's engine provides.
+     *
+     * @param userAgent the full user agent string
+     * @return this builder
+     * @see Webview#setUserAgent(String)
+     */
+    Builder userAgent(String userAgent);
+
+    /**
+     * Hides the window's contents from screen capture from the moment it opens. Defaults to {@code
+     * false}.
+     *
+     * @param contentProtection {@code true} to hide the window from capture
+     * @return this builder
+     * @see Webview#setContentProtection(boolean)
+     */
+    Builder contentProtection(boolean contentProtection);
 
     /**
      * Creates the window without native OS decorations (title bar, borders, and minimize/maximize/
@@ -550,6 +734,16 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder dataDirectory(java.nio.file.Path directory);
+
+    /**
+     * Whether the window shows itself when the first page has loaded. Defaults to {@code true}.
+     *
+     * <p>Pass {@code false} to keep it hidden until you call {@link Webview#showWindow()}.
+     *
+     * @param showOnFirstLoad decide starting load behavior
+     * @return this builder
+     */
+    Builder showOnFirstLoad(boolean showOnFirstLoad);
 
     /**
      * Builds the Webview.

@@ -16,6 +16,8 @@ final class WebviewBuilder implements Builder {
   private int height = 600;
   private String html;
   private String url;
+  private String userAgent;
+  private boolean contentProtection;
   private boolean borderless;
   private boolean outline;
   private MemorySegment parent = MemorySegment.NULL;
@@ -25,6 +27,7 @@ final class WebviewBuilder implements Builder {
   private boolean maximizable = true;
   private boolean moveParentWithChild;
   private boolean transparent;
+  private boolean showOnFirstLoad = true;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
   private String assetScheme;
   private java.nio.file.Path dataDirectory;
@@ -76,6 +79,18 @@ final class WebviewBuilder implements Builder {
   @Override
   public WebviewBuilder navigate(String url) {
     this.url = url;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder userAgent(String userAgent) {
+    this.userAgent = userAgent;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder contentProtection(boolean contentProtection) {
+    this.contentProtection = contentProtection;
     return this;
   }
 
@@ -167,14 +182,30 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder showOnFirstLoad(boolean showOnFirstLoad) {
+    this.showOnFirstLoad = showOnFirstLoad;
+    return this;
+  }
+
+  @Override
   public Webview build() {
     final WebviewBase view = createForPlatform();
     view.developerTools = enableDeveloperTools;
     if (assetHandler != null) {
       view.registerAssets(assetScheme, assetHandler);
     }
+    if (!showOnFirstLoad) {
+      // Recorded before the first load is queued, so that load never reveals the window.
+      view.hideWindow();
+    }
     if (title != null) {
       view.setTitle(title);
+    }
+    if (userAgent != null) {
+      view.setUserAgent(userAgent);
+    }
+    if (contentProtection) {
+      view.setContentProtection(true);
     }
     if (url != null) {
       view.navigate(url);
