@@ -143,6 +143,16 @@ final class WebKit6 {
   private static final MethodHandle WEBKIT_WEB_VIEW_LOAD_URI =
       downcall("webkit_web_view_load_uri", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
 
+  /** {@code webkit_web_view_set_zoom_level(WebKitWebView* wv, gdouble level) -> void}. */
+  private static final MethodHandle WEBKIT_WEB_VIEW_SET_ZOOM_LEVEL =
+      downcall(
+          "webkit_web_view_set_zoom_level",
+          FunctionDescriptor.ofVoid(ADDRESS, java.lang.foreign.ValueLayout.JAVA_DOUBLE));
+
+  /** {@code webkit_web_view_reload(WebKitWebView* wv) -> void}. */
+  private static final MethodHandle WEBKIT_WEB_VIEW_RELOAD =
+      downcall("webkit_web_view_reload", FunctionDescriptor.ofVoid(ADDRESS));
+
   /**
    * {@code webkit_web_view_load_html(WebKitWebView* wv, const gchar* content, const gchar*
    * base_uri) -> void}
@@ -404,6 +414,22 @@ final class WebKit6 {
    * @param wv a {@code WebKitWebView*}
    * @param uri a null-terminated absolute URI (e.g. {@code "https://example.com"})
    */
+  static void webkitWebViewSetZoomLevel(MemorySegment wv, double level) {
+    try {
+      WEBKIT_WEB_VIEW_SET_ZOOM_LEVEL.invokeExact(wv, level);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  static void webkitWebViewReload(MemorySegment wv) {
+    try {
+      WEBKIT_WEB_VIEW_RELOAD.invokeExact(wv);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
   static void webkitWebViewLoadUri(MemorySegment wv, MemorySegment uri) {
     try {
       WEBKIT_WEB_VIEW_LOAD_URI.invokeExact(wv, uri);
@@ -495,6 +521,109 @@ final class WebKit6 {
   /** {@code webkit_uri_request_get_uri(WebKitURIRequest* request) -> const gchar*} */
   private static final MethodHandle WEBKIT_URI_REQUEST_GET_URI =
       downcall("webkit_uri_request_get_uri", FunctionDescriptor.of(ADDRESS, ADDRESS));
+
+  private static final MethodHandle WEBKIT_PERMISSION_REQUEST_ALLOW =
+      downcall("webkit_permission_request_allow", FunctionDescriptor.ofVoid(ADDRESS));
+  private static final MethodHandle WEBKIT_PERMISSION_REQUEST_DENY =
+      downcall("webkit_permission_request_deny", FunctionDescriptor.ofVoid(ADDRESS));
+  private static final MethodHandle WEBKIT_USER_MEDIA_IS_FOR_VIDEO =
+      downcall(
+          "webkit_user_media_permission_is_for_video_device",
+          FunctionDescriptor.of(JAVA_INT, ADDRESS));
+  private static final MethodHandle WEBKIT_WEB_VIEW_GET_NETWORK_SESSION =
+      downcall("webkit_web_view_get_network_session", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  private static final MethodHandle WEBKIT_DOWNLOAD_GET_REQUEST =
+      downcall("webkit_download_get_request", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  private static final MethodHandle WEBKIT_DOWNLOAD_GET_RESPONSE =
+      downcall("webkit_download_get_response", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  private static final MethodHandle WEBKIT_URI_RESPONSE_GET_MIME_TYPE =
+      downcall("webkit_uri_response_get_mime_type", FunctionDescriptor.of(ADDRESS, ADDRESS));
+  private static final MethodHandle WEBKIT_DOWNLOAD_SET_DESTINATION =
+      downcall("webkit_download_set_destination", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+  private static final MethodHandle WEBKIT_DOWNLOAD_CANCEL =
+      downcall("webkit_download_cancel", FunctionDescriptor.ofVoid(ADDRESS));
+
+  /** Lets the page have what a {@code "permission-request"} asks for. */
+  static void webkitPermissionRequestAllow(MemorySegment request) {
+    try {
+      WEBKIT_PERMISSION_REQUEST_ALLOW.invokeExact(request);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Refuses what a {@code "permission-request"} asks for. */
+  static void webkitPermissionRequestDeny(MemorySegment request) {
+    try {
+      WEBKIT_PERMISSION_REQUEST_DENY.invokeExact(request);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Whether a user media request wants a camera; otherwise it is for a microphone only. */
+  static boolean webkitUserMediaIsForVideo(MemorySegment request) {
+    try {
+      return (int) WEBKIT_USER_MEDIA_IS_FOR_VIDEO.invokeExact(request) != 0;
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** The borrowed {@code WebKitNetworkSession*} of a web view. */
+  static MemorySegment webkitWebViewGetNetworkSession(MemorySegment wv) {
+    try {
+      return (MemorySegment) WEBKIT_WEB_VIEW_GET_NETWORK_SESSION.invokeExact(wv);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** The address of a download, or {@code ""}. */
+  static String webkitDownloadUri(MemorySegment download) {
+    try {
+      final var request = (MemorySegment) WEBKIT_DOWNLOAD_GET_REQUEST.invokeExact(download);
+      if (request.address() == 0L) {
+        return "";
+      }
+      final var uri = (MemorySegment) WEBKIT_URI_REQUEST_GET_URI.invokeExact(request);
+      return uri.address() == 0L ? "" : uri.reinterpret(Long.MAX_VALUE).getString(0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** The type of a download as the server says, or {@code ""}. */
+  static String webkitDownloadMimeType(MemorySegment download) {
+    try {
+      final var response = (MemorySegment) WEBKIT_DOWNLOAD_GET_RESPONSE.invokeExact(download);
+      if (response.address() == 0L) {
+        return "";
+      }
+      final var type = (MemorySegment) WEBKIT_URI_RESPONSE_GET_MIME_TYPE.invokeExact(response);
+      return type.address() == 0L ? "" : type.reinterpret(Long.MAX_VALUE).getString(0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Sets the file a download is written to, an absolute path. */
+  static void webkitDownloadSetDestination(MemorySegment download, String path) {
+    try (var a = Arena.ofConfined()) {
+      WEBKIT_DOWNLOAD_SET_DESTINATION.invokeExact(download, a.allocateFrom(path));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Cancels a download. */
+  static void webkitDownloadCancel(MemorySegment download) {
+    try {
+      WEBKIT_DOWNLOAD_CANCEL.invokeExact(download);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
 
   /** {@code webkit_policy_decision_ignore(WebKitPolicyDecision* decision) -> void} */
   private static final MethodHandle WEBKIT_POLICY_DECISION_IGNORE =

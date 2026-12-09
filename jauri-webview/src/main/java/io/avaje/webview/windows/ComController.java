@@ -25,6 +25,8 @@ final class ComController {
   private final MethodHandle getCoreWebView2;
   /** {@code put_DefaultBackgroundColor}. */
   private final MethodHandle putDefaultBgColor;
+  /** {@code put_ZoomFactor}. */
+  private final MethodHandle putZoomFactor;
 
   /**
    * Binds all vtable method handles eagerly from the given {@code ICoreWebView2Controller} COM
@@ -40,6 +42,22 @@ final class ComController {
     close = Win32.resolve(ptr, 24, FunctionDescriptor.of(JAVA_INT, ADDRESS));
     getCoreWebView2 = Win32.resolve(ptr, 25, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
     putDefaultBgColor = Win32.resolve(ptr, 27, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+    putZoomFactor =
+        Win32.resolve(
+            ptr, 8, FunctionDescriptor.of(JAVA_INT, ADDRESS, java.lang.foreign.ValueLayout.JAVA_DOUBLE));
+  }
+
+  /**
+   * Calls {@code ICoreWebView2Controller::put_ZoomFactor}.
+   *
+   * @param factor {@code 1.0} for 100 percent
+   */
+  void putZoomFactor(double factor) {
+    try {
+      final var _ = (int) putZoomFactor.invokeExact(ptr, factor);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
   }
 
   /**

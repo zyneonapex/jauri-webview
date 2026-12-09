@@ -37,6 +37,8 @@ final class ComWebView2 {
   private final MethodHandle addNewWindowReq;
   /** Downcall handle: {@code removeNavCompleted}. */
   private final MethodHandle removeNavCompleted;
+  /** {@code Reload}. */
+  private final MethodHandle reload;
   /** {@code AddScriptToExecuteOnDocumentCreated}. */
   private final MethodHandle addScriptOnDoc;
   /** Downcall handle: {@code removeScript}. */
@@ -59,6 +61,11 @@ final class ComWebView2 {
    *
    * @param ptr COM object pointer; must remain valid for the lifetime of this wrapper
    */
+  /** The raw COM pointer, for asking it for newer interfaces. */
+  MemorySegment raw() {
+    return ptr;
+  }
+
   ComWebView2(MemorySegment ptr) {
     this.ptr = ptr;
     getSettings = Win32.resolve(ptr, 3, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
@@ -77,6 +84,7 @@ final class ComWebView2 {
         Win32.resolve(ptr, 44, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     removeNavCompleted =
         Win32.resolve(ptr, 16, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
+    reload = Win32.resolve(ptr, 31, FunctionDescriptor.of(JAVA_INT, ADDRESS));
     addScriptOnDoc =
         Win32.resolve(ptr, 27, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     removeScript = Win32.resolve(ptr, 28, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
@@ -176,6 +184,15 @@ final class ComWebView2 {
   void navigate(String url) {
     try (var a = Arena.ofConfined()) {
       final var _ = (int) navigate.invokeExact(ptr, a.allocateFrom(url, StandardCharsets.UTF_16LE));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Calls {@code ICoreWebView2::Reload}. */
+  void reload() {
+    try {
+      final var _ = (int) reload.invokeExact(ptr);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }

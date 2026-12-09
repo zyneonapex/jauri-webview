@@ -22,6 +22,11 @@ final class WebviewBuilder implements Builder {
   private boolean contentProtection;
   /** Whether the title bar is removed. */
   private boolean borderless;
+  private DragRegionMode dragRegionMode = DragRegionMode.INHERIT_EXCEPT_CONTROLS;
+  private boolean fileNavigation;
+  private boolean contextMenu = true;
+  private PermissionHandler permissionHandler;
+  private DownloadHandler downloadHandler;
   private boolean followSystemTheme;
   private boolean titleBarOverlay;
   private String rememberId;
@@ -161,6 +166,36 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder onPermission(@NonNull PermissionHandler handler) {
+    this.permissionHandler = java.util.Objects.requireNonNull(handler, "handler");
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder onDownload(@NonNull DownloadHandler handler) {
+    this.downloadHandler = java.util.Objects.requireNonNull(handler, "handler");
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder contextMenu(boolean enabled) {
+    this.contextMenu = enabled;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder fileNavigation(boolean allow) {
+    this.fileNavigation = allow;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder dragRegionMode(@NonNull DragRegionMode mode) {
+    this.dragRegionMode = java.util.Objects.requireNonNull(mode, "mode");
+    return this;
+  }
+
+  @Override
   public WebviewBuilder borderless(boolean borderless) {
     this.borderless = borderless;
     return this;
@@ -266,7 +301,16 @@ final class WebviewBuilder implements Builder {
     // without material would show the desktop through the page.
     final var material = WebviewUtil.pickBackdrop(backdrop, backdropFallbacks);
     transparentWindow = transparent || material != Backdrop.NONE;
-    final WebviewBase view = createForPlatform();
+    final WebviewBase view;
+    // the platform constructors set up the drag script, before any field could be set
+    WebviewBase.BUILDING_DRAG_MODE.set(dragRegionMode);
+    WebviewBase.BUILDING_FILE_NAVIGATION.set(fileNavigation);
+    try {
+      view = createForPlatform();
+    } finally {
+      WebviewBase.BUILDING_DRAG_MODE.remove();
+      WebviewBase.BUILDING_FILE_NAVIGATION.remove();
+    }
     view.developerTools = enableDeveloperTools;
     view.explicitTransparent = transparent;
     if (assetHandler != null) {
@@ -289,6 +333,14 @@ final class WebviewBuilder implements Builder {
     }
     if (backgroundColor >= 0) {
       view.setBackgroundColor(backgroundColor);
+    }
+    if (!contextMenu) {
+      view.setContextMenuEnabled(false);
+    }
+    view.permissionHandler = permissionHandler;
+    view.downloadHandler = downloadHandler;
+    if (downloadHandler != null) {
+      view.downloadHandlerChanged();
     }
     if (backdrop != Backdrop.NONE) {
       view.setBackdrop(backdrop, backdropFallbacks);

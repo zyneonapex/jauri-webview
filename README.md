@@ -186,7 +186,7 @@ Webview webview = Webview.builder()
 A borderless window brings its own title bar. Mark it the way Electron or Tauri do, whichever you know:
 
 ```html
-<header data-webview-drag>              <!-- or data-tauri-drag-region, or style="-webkit-app-region: drag" -->
+<header data-webview-drag>              <!-- or data-jauri-drag-region, data-tauri-drag-region, or style="-webkit-app-region: drag" -->
   <span>My app</span>
   <button data-webview-no-drag onclick="jauri.window.minimize()">_</button>
   <button data-webview-no-drag onclick="jauri.window.toggleMaximize()">[]</button>
@@ -197,6 +197,63 @@ A borderless window brings its own title bar. Mark it the way Electron or Tauri 
 Dragging the marked area moves the window, a double click toggles maximize. `data-webview-no-drag` (or `-webkit-app-region:
 no-drag`) cuts a hole into it for the buttons. `window.jauri.window` has `minimize`, `maximize`, `unmaximize`,
 `toggleMaximize`, `isMaximized` (returns a promise), `close` and `startDrag`. It exists in borderless windows.
+
+Which elements of a marked area drag is set with `.dragRegionMode(...)`:
+
+| Mode | Behavior |
+| --- | --- |
+| `STRICT` | Only the marked element itself drags, like Tauri. Its children (buttons, text in a `<span>`) do not. |
+| `INHERIT` | The marked element and everything inside it drags; buttons need `data-webview-no-drag`. |
+| `INHERIT_EXCEPT_CONTROLS` (default) | Like `INHERIT`, but `button`, `a[href]`, `input`, `select`, `textarea`, `label`, `summary`, `role="button"` and editable content never drag. |
+
+`-webkit-app-region: drag` always covers the children, as in Electron. With the default, text and empty space of
+a marked bar drag while buttons, links and inputs in it stay clickable; use `STRICT` for the exact Tauri behavior.
+
+#### Maximize, restore and other window states
+
+```java
+webview.onMaximized(() -> ...);       // the window became maximized
+webview.onUnmaximized(() -> ...);     // it stopped being maximized, whoever did it
+webview.onWindowState(state -> ...);  // NORMAL, MAXIMIZED, MINIMIZED, FULLSCREEN
+WindowState now = webview.getWindowState();
+```
+
+A borderless page hears it too, to switch the icon of its own maximize button:
+
+```js
+jauri.window.onMaximizeChange(maximized => ...);   // returns a function that stops listening
+jauri.window.onStateChange(state => ...);          // 'normal', 'maximized', 'minimized', 'fullscreen'
+```
+
+or without any script, because `<html>` carries `data-window-maximized="true|false"` and `data-window-state`:
+
+```css
+html[data-window-maximized="true"] .icon-maximize { display: none; }
+html[data-window-maximized="false"] .icon-restore { display: none; }
+```
+
+Minimizing a maximized window is not an unmaximize, so the icon stays.
+
+### Page Errors
+
+```java
+webview.onLoadFailed(f -> showOwnErrorPage(f.url(), f.description()));  // unreachable server, bad certificate, ...
+webview.onCrashed(reason -> webview.navigate(url));                      // the rendering process died, load again
+```
+
+A navigation that you cancelled in `onNavigate` is no failure.
+
+### Dropped Files
+
+A file dropped on the page does nothing by default, so a stray `.html` never replaces your app. Your own
+`drop` handlers in the page keep working. To get the paths of dropped files, listen:
+
+```java
+webview.onFileDrop(drop -> open(drop.paths()));   // Windows: with paths, see Webview.isFileDropSupported()
+```
+
+Registering the listener is what turns it on. To bring back the behavior of a browser, use
+`.fileNavigation(true)` on the builder.
 
 Prefer the real buttons of the system? On Windows a borderless window can show them over the top right corner, like
 Electron's `titleBarOverlay`. They look like every other window, follow the theme, and the maximize button shows the snap
@@ -625,6 +682,57 @@ webview.run();
   set on the builder.
 - `Webview.assetsSupported()` tells whether the platform implements it (Linux, Windows and macOS
   do).
+
+### Reload, Position, Zoom and Page Tools
+
+Nothing here happens on its own, you call it when you want it.
+
+```java
+webview.reload();                       // reloads the page (a page set with setHTML is set again)
+webview.setZoom(1.25);                  // page zoom, 1.0 is 100 %; getZoom() reads it back
+webview.findInPage("text", false, false); // search the page; clearFind() removes the marks
+webview.print();                        // the print dialog of the page
+webview.clearSiteData();                // local storage, session storage and cookies of the page
+
+Webview.builder().contextMenu(false);   // no right-click menu of the web view (the page's own
+                                        // contextmenu listeners still work); or at runtime:
+webview.setContextMenuEnabled(false);
+
+if (Webview.isWindowPlacementSupported()) {   // Windows and macOS; Wayland gives no positions
+  WindowPosition p = webview.getPosition();
+  webview.setPosition(100, 100);
+  webview.center();
+  webview.onMoved(pos -> save(pos));
+}
+webview.setAlwaysOnTop(true);
+webview.setResizable(false);
+```
+
+### Permissions and Downloads
+
+The web view decides on its own unless you give it a handler. Both handlers are called on the UI
+thread, so answer quickly. If your handler throws, the web view decides.
+
+```java
+Webview.builder()
+    .onPermission((origin, permission) -> permission == Permission.CAMERA
+        ? PermissionDecision.ALLOW       // or DENY; DEFAULT leaves it to the web view
+        : PermissionDecision.DEFAULT)
+    .onDownload(request -> request.fileName().endsWith(".exe")
+        ? DownloadDecision.cancel()
+        : DownloadDecision.saveTo(Path.of(appHome, "downloads", request.fileName())))
+    .build();
+```
+
+- `DownloadDecision.defaultBehavior()` on Windows shows the usual download UI. On Linux it saves into
+  `~/Downloads` under the suggested name (a number is added if the name is taken).
+- `ALLOW` and `DENY` are not remembered: the handler is asked again on every request. `DEFAULT`
+  leaves it to the web view, which may remember what the user chose.
+- Camera, microphone, location and clipboard exist only on a secure page (the app scheme or
+  `https://`). On a page set with `setHTML`/`html(...)` the browser API is missing and the handler is
+  never asked. Without a camera the request fails with `NotFoundError` before anyone is asked.
+- `Webview.isPermissionAndDownloadControlSupported()` is `true` on Windows and Linux. On macOS the web
+  view decides and the handlers are not called.
 
 ## Browser Data and Developer Tools
 

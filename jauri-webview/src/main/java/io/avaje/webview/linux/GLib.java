@@ -196,6 +196,25 @@ final class GLib {
           FunctionDescriptor.of(
               JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
 
+  /** {@code g_type_name_from_instance(GTypeInstance*) -> const gchar*} */
+  private static final MethodHandle G_TYPE_NAME_FROM_INSTANCE =
+      downcall("g_type_name_from_instance", FunctionDescriptor.of(ADDRESS, ADDRESS));
+
+  /**
+   * The GType name of an object, such as {@code "WebKitUserMediaPermissionRequest"}.
+   *
+   * @param instance any GObject
+   * @return the name, or {@code ""} when there is none
+   */
+  static String gTypeNameFromInstance(MemorySegment instance) {
+    try {
+      final var name = (MemorySegment) G_TYPE_NAME_FROM_INSTANCE.invokeExact(instance);
+      return name.address() == 0L ? "" : name.reinterpret(Long.MAX_VALUE).getString(0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
   /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(

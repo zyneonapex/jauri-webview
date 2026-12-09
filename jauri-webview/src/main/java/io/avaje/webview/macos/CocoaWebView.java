@@ -23,6 +23,7 @@ import static io.avaje.webview.macos.ObjC.send1;
 import static io.avaje.webview.macos.ObjC.send2;
 import static io.avaje.webview.macos.ObjC.sendVoid0;
 import static io.avaje.webview.macos.ObjC.sendVoidLong;
+import static io.avaje.webview.macos.ObjC.sendLong0;
 import static io.avaje.webview.macos.ObjC.sendVoid1;
 
 import java.lang.foreign.Arena;
@@ -402,6 +403,35 @@ public final class CocoaWebView extends WebviewBase {
   }
 
   @Override
+  protected void setZoomImpl(double factor) {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      // -[WKWebView setPageZoom:] (macOS 11) takes a CGFloat
+      final var setPageZoom =
+          Linker.nativeLinker()
+              .downcallHandle(
+                  MSG_SEND_ADDR,
+                  FunctionDescriptor.ofVoid(
+                      ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_DOUBLE));
+      setPageZoom.invokeExact(wkWebView, sel(a, "setPageZoom:"), factor);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected void reloadImpl() {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      sendVoid0(wkWebView, sel(a, "reload"));
+    }
+  }
+
+  @Override
   protected String getPageUrlImpl() {
     return closed ? "" : MacOSHelper.currentUrl(wkWebView);
   }
@@ -519,6 +549,68 @@ public final class CocoaWebView extends WebviewBase {
           .invokeExact(nsWindow, sel(a, "setCollectionBehavior:"), behavior | (1L << 9));
     } catch (final Throwable t) {
       throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected int @org.jspecify.annotations.Nullable [] getPositionImpl() {
+    if (closed) {
+      return null;
+    }
+    // AppKit counts y upwards from the bottom of the main screen; apps count downwards
+    final var f = MacOSHelper.frame(nsWindow);
+    final var screen = MacOSHelper.frame(mainScreen());
+    return new int[] {(int) Math.round(f[0]), (int) Math.round(screen[3] - (f[1] + f[3]))};
+  }
+
+  private MemorySegment mainScreen() {
+    try (var a = Arena.ofConfined()) {
+      return send0(ObjC.getClass(a, "NSScreen"), sel(a, "mainScreen"));
+    }
+  }
+
+  @Override
+  protected void setPositionImpl(int x, int y) {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      final var screen = MacOSHelper.frame(mainScreen());
+      // setFrameTopLeftPoint: takes the top left corner of the window in the coordinates of AppKit
+      MSG_SEND_SET_SIZE.invokeExact(
+          nsWindow, sel(a, "setFrameTopLeftPoint:"), (double) x, screen[3] - y);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected void centerImpl() {
+    if (!closed) {
+      MacOSHelper.center(nsWindow);
+    }
+  }
+
+  @Override
+  protected void setAlwaysOnTopImpl(boolean alwaysOnTop) {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      // NSFloatingWindowLevel is 3, NSNormalWindowLevel 0
+      sendVoidLong(nsWindow, sel(a, "setLevel:"), alwaysOnTop ? 3 : 0);
+    }
+  }
+
+  @Override
+  protected void setResizableImpl(boolean resizable) {
+    if (closed) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      var mask = sendLong0(nsWindow, sel(a, "styleMask"));
+      mask = resizable ? mask | NS_RESIZABLE : mask & ~NS_RESIZABLE;
+      sendVoidLong(nsWindow, sel(a, "setStyleMask:"), mask);
     }
   }
 
@@ -1007,9 +1099,42 @@ public final class CocoaWebView extends WebviewBase {
       MemorySegment error) {
     try {
       revealAfterFirstNavigation();
+      reportLoadFailure(error);
     } catch (final Throwable t) {
       log.log(ERROR, "Navigation failed handler failed", t);
     }
+  }
+
+  /** Tells the {@code onLoadFailed} listeners about an {@code NSError}, unless it is a cancel. */
+  private void reportLoadFailure(MemorySegment error) {
+    if (error.address() == 0L) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      final var code = (int) sendLong0(error, sel(a, "code"));
+      // NSURLErrorCancelled, and WebKitErrorFrameLoadInterruptedByPolicyChange (onNavigate)
+      if (code == -999 || code == 102) {
+        return;
+      }
+      final var description = fromNSString(a, send0(error, sel(a, "localizedDescription")));
+      var url = "";
+      final var info = send0(error, sel(a, "userInfo"));
+      if (info.address() != 0L) {
+        final var value =
+            send1(info, sel(a, "objectForKey:"), nsString(a, "NSErrorFailingURLStringKey"));
+        if (value.address() != 0L) {
+          url = fromNSString(a, value);
+        }
+      }
+      fireLoadFailed(url, code, description == null ? "" : description);
+    }
+  }
+
+  /** {@code webViewWebContentProcessDidTerminate:}, the web content process is gone. */
+  @SuppressWarnings("unused")
+  public void onContentProcessTerminated(
+      MemorySegment self, MemorySegment cmd, MemorySegment wv) {
+    fireCrashed("web content process terminated");
   }
 
   private void revealAfterFirstNavigation() {
@@ -1107,8 +1232,26 @@ public final class CocoaWebView extends WebviewBase {
     try {
       final var size = getSizeImpl();
       fireResized(size.width(), size.height());
+      fireWindowStateMaybeChanged(); // zooming the window resizes it
     } catch (final Throwable t) {
       log.log(ERROR, "Resize handler failed", t);
+    }
+  }
+
+  /**
+   * Miniaturize, deminiaturize and full screen notifications: the window state may have changed.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   * @param notification the {@code NSNotification}
+   */
+  @SuppressWarnings("unused")
+  public void onWindowStateNotification(
+      MemorySegment self, MemorySegment cmd, MemorySegment notification) {
+    try {
+      fireWindowStateMaybeChanged();
+    } catch (final Throwable t) {
+      log.log(ERROR, "Window state handler failed", t);
     }
   }
 
@@ -1283,7 +1426,12 @@ public final class CocoaWebView extends WebviewBase {
    */
   @SuppressWarnings("unused")
   public void onWindowDidMove(MemorySegment self, MemorySegment cmd, MemorySegment notification) {
-    if (syncMoving || parentWindow.address() == 0) {
+    try {
+      fireMoved();
+    } catch (final Throwable t) {
+      log.log(ERROR, "Move handler failed", t);
+    }
+    if (!moveParentWithChild || syncMoving || parentWindow.address() == 0) {
       return;
     }
     try (var a = Arena.ofConfined()) {
@@ -1662,10 +1810,17 @@ public final class CocoaWebView extends WebviewBase {
                   shouldZoomStub,
                   a.allocateFrom("c@:@{NSRect={NSPoint=dd}{NSSize=dd}}"));
 
-      if (moveParentWithChild && parentWindow.address() != 0) {
-        addNotificationMethod(a, cls, "windowDidMove:", "onWindowDidMove");
-      }
+      addNotificationMethod(a, cls, "windowDidMove:", "onWindowDidMove");
       addNotificationMethod(a, cls, "windowDidResize:", "onWindowDidResize");
+      for (final var selector :
+          new String[] {
+            "windowDidMiniaturize:",
+            "windowDidDeminiaturize:",
+            "windowDidEnterFullScreen:",
+            "windowDidExitFullScreen:"
+          }) {
+        addNotificationMethod(a, cls, selector, "onWindowStateNotification");
+      }
       addNotificationMethod(a, cls, "windowDidBecomeKey:", "onWindowDidBecomeKey");
       addNotificationMethod(a, cls, "windowDidResignKey:", "onWindowDidResignKey");
 
@@ -1804,6 +1959,29 @@ public final class CocoaWebView extends WebviewBase {
                 CLASS_ADD_METHOD.invokeExact(
                     cls, sel(a, failSelector), failStub, a.allocateFrom("v@:@@@"));
       }
+
+      final var terminatedMh =
+          MethodHandles.lookup()
+              .findVirtual(
+                  CocoaWebView.class,
+                  "onContentProcessTerminated",
+                  MethodType.methodType(
+                      void.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      final var terminatedStub =
+          Linker.nativeLinker()
+              .upcallStub(
+                  terminatedMh,
+                  FunctionDescriptor.ofVoid(
+                      ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+                  callbackArena);
+      final var _ =
+          (byte)
+              CLASS_ADD_METHOD.invokeExact(
+                  cls,
+                  sel(a, "webViewWebContentProcessDidTerminate:"),
+                  terminatedStub,
+                  a.allocateFrom("v@:@"));
 
       addUIMethod(
           a, cls, "webView:decidePolicyForNavigationAction:decisionHandler:", "onDecidePolicy", 3);

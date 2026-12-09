@@ -73,6 +73,40 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
+   * Tells whether {@link Builder#onPermission(PermissionHandler)} and {@link
+   * Builder#onDownload(DownloadHandler)} are heard on this system. That is the case on Windows and
+   * Linux; on macOS the web view decides.
+   *
+   * @return {@code true} if permissions and downloads can be decided by the app
+   */
+  static boolean isPermissionAndDownloadControlSupported() {
+    return Platform.current() != Platform.MACOS;
+  }
+
+  /**
+   * Tells whether the window can be asked for and moved to a position ({@link #getPosition()},
+   * {@link #setPosition(int, int)}, {@link #center()}, {@link #onMoved(java.util.function.Consumer)})
+   * and put on top of other windows ({@link #setAlwaysOnTop(boolean)}). That is the case on Windows
+   * and macOS; a Wayland compositor does not let apps do any of it.
+   *
+   * @return {@code true} if the window can be placed
+   */
+  static boolean isWindowPlacementSupported() {
+    return Platform.current() == Platform.WINDOWS || Platform.current() == Platform.MACOS;
+  }
+
+  /**
+   * Tells whether {@link #onFileDrop(java.util.function.Consumer)} can tell paths of dropped files
+   * on this system. That is the case on Windows; elsewhere the page still gets its own {@code
+   * drop} events, but without paths.
+   *
+   * @return {@code true} if dropped files arrive with their paths
+   */
+  static boolean isFileDropSupported() {
+    return Platform.current() == Platform.WINDOWS;
+  }
+
+  /**
    * Tells whether {@link #setTitleBar(TitleBar)} and {@link #setCornerStyle(CornerStyle)} change
    * anything on this system. That is the case on Windows 11, build 22000 and later.
    *
@@ -141,6 +175,14 @@ public interface Webview extends Closeable, Runnable {
    * @param url the URL to load, such as "https://google.com", or {@code null}
    */
   void navigate(@Nullable String url);
+
+  /**
+   * Loads the current page again, the way the reload button of a browser does. It also brings a
+   * page back after {@link #onCrashed(java.util.function.Consumer)} or {@link
+   * #onLoadFailed(java.util.function.Consumer)}, because the web view remembers the address that
+   * failed. Like {@link #navigate(String)} it is not checked by {@link #onNavigate(Predicate)}.
+   */
+  void reload();
 
   /**
    * Returns the URL of the current page.
@@ -559,11 +601,188 @@ public interface Webview extends Closeable, Runnable {
   void onResize(@NonNull Consumer<WindowSize> listener);
 
   /**
+   * Tells the state of the window right now.
+   *
+   * <p>Full screen wins over minimized, and minimized over maximized: a maximized window that is
+   * minimized is {@link WindowState#MINIMIZED}. {@link #isMaximized()} still says {@code true} for
+   * it on most systems.
+   *
+   * @return the state
+   */
+  WindowState getWindowState();
+
+  /**
+   * Adds a listener that's called every time the window changes between {@link
+   * WindowState#NORMAL}, {@link WindowState#MAXIMIZED}, {@link WindowState#MINIMIZED} and {@link
+   * WindowState#FULLSCREEN}, whoever caused it: the user, a snap gesture, a keyboard shortcut or
+   * a call of this library. Equal states are not reported twice.
+   *
+   * <p>A window that borderless pages control also tells its page, see {@code
+   * window.jauri.window.onStateChange} in the README.
+   *
+   * @param listener receives the new state, on the UI thread
+   */
+  void onWindowState(@NonNull Consumer<WindowState> listener);
+
+  /**
+   * Adds a listener that's called when the window becomes maximized, for example to switch the
+   * icon of a title bar button. Minimizing a maximized window and restoring it do not call it.
+   *
+   * @param listener runs on the UI thread
+   */
+  void onMaximized(@NonNull Runnable listener);
+
+  /**
+   * Adds a listener that's called when the window stops being maximized, because the user
+   * dragged it away, double clicked the title bar or you called {@link #unmaximizeWindow()}.
+   * Minimizing a maximized window does not call it.
+   *
+   * @param listener runs on the UI thread
+   */
+  void onUnmaximized(@NonNull Runnable listener);
+
+  /**
    * Adds a listener that's called when the window gains or loses keyboard focus.
    *
    * @param listener receives {@code true} on focus and {@code false} on blur
    */
   void onFocusChanged(@NonNull Consumer<Boolean> listener);
+
+  /**
+   * Zooms the page, like Ctrl and the plus key do in a browser. The zoom stays when the page
+   * changes.
+   *
+   * @param factor {@code 1.0} is normal, {@code 1.5} is 150 percent
+   * @throws IllegalArgumentException if {@code factor} is not above zero
+   */
+  void setZoom(double factor);
+
+  /**
+   * Tells the zoom that {@link #setZoom(double)} set last, {@code 1.0} at first. A zoom that the
+   * user chose with the keyboard or the mouse wheel is not included.
+   *
+   * @return the zoom factor
+   */
+  double getZoom();
+
+  /**
+   * Allows or blocks the context menu that opens on a right click of the page. The page still
+   * gets its {@code contextmenu} event, so a page that shows a menu of its own keeps working: only
+   * a menu that nobody handled is stopped.
+   *
+   * @param enabled {@code false} to stop the menu of the web view ("Reload", "Inspect" and so on)
+   */
+  void setContextMenuEnabled(boolean enabled);
+
+  /**
+   * Deletes what the current page stored in this web view: local and session storage, cookies that
+   * scripts can see, the cache storage, IndexedDB databases and service workers. This works from
+   * the page, so it covers the origin that is showing, not other sites, and not cookies that
+   * the server marked {@code HttpOnly}.
+   */
+  void clearSiteData();
+
+  /**
+   * Looks for text in the page and selects the next match, the way the search of a browser does.
+   * Call it again with the same text to go on to the next match.
+   *
+   * @param text what to look for
+   * @param caseSensitive {@code true} to tell upper from lower case
+   * @param backwards {@code true} to look towards the start of the page
+   */
+  void findInPage(@NonNull String text, boolean caseSensitive, boolean backwards);
+
+  /** Removes the selection that {@link #findInPage(String, boolean, boolean)} made. */
+  void clearFind();
+
+  /**
+   * Opens the print dialog of the page, like {@code window.print()}. Where the system web view
+   * does not show one, nothing happens.
+   */
+  void print();
+
+  /**
+   * Tells where the window is, see {@link #isWindowPlacementSupported()}.
+   *
+   * @return the position, or {@code null} where the system does not tell
+   */
+  @Nullable
+  WindowPosition getPosition();
+
+  /**
+   * Moves the window. Does nothing where {@link #isWindowPlacementSupported()} is {@code false}.
+   *
+   * @param x the left edge of the window in pixels
+   * @param y the top edge of the window in pixels
+   */
+  void setPosition(int x, int y);
+
+  /** Puts the window in the middle of the screen. Does nothing where it cannot be placed. */
+  void center();
+
+  /**
+   * Adds a listener that's called when the window has moved, whether the user dragged it or you
+   * called {@link #setPosition(int, int)}. Equal positions are not reported twice.
+   *
+   * @param listener receives the new position, on the UI thread
+   */
+  void onMoved(@NonNull Consumer<WindowPosition> listener);
+
+  /**
+   * Keeps the window above all others, or stops doing so. Does nothing where {@link
+   * #isWindowPlacementSupported()} is {@code false}.
+   *
+   * @param alwaysOnTop {@code true} to stay on top
+   */
+  void setAlwaysOnTop(boolean alwaysOnTop);
+
+  /**
+   * Lets the user resize the window, or not. A window that cannot be resized can still be resized
+   * by {@link #setSize(int, int)}. Unlike {@link #setFixedSize(int, int)} it keeps the size.
+   *
+   * @param resizable {@code false} to take away the frame to drag and the maximize button
+   */
+  void setResizable(boolean resizable);
+
+  /**
+   * Adds a listener that gets the paths of files that the user drops on the page. Nothing is
+   * loaded or opened by this library: it only tells you, so dropping an {@code .html} file on the
+   * page never navigates away unless you do it.
+   *
+   * <p>The page's own {@code drop} events keep working, so an app can mix this with its own drag
+   * and drop in the page, for example for elements that are dragged around inside it. A page that
+   * handles a drop itself, with {@code preventDefault()}, gets the file just the same; the page
+   * decides what it wants from it and this listener decides what the app wants.
+   *
+   * <p>Registering a listener is what turns the feature on, so a window without one costs
+   * nothing. See {@link #isFileDropSupported()} for where the paths arrive.
+   *
+   * @param listener receives the dropped paths, on the UI thread
+   */
+  void onFileDrop(@NonNull Consumer<FileDrop> listener);
+
+  /**
+   * Adds a listener that's called when a page could not be loaded, for example because the server
+   * is unreachable, the name does not resolve or the certificate is wrong. A navigation that was
+   * cancelled, because you vetoed it in {@link #onNavigate(Predicate)} or the page was replaced
+   * by another one, is not a failure.
+   *
+   * <p>The system shows its own error page where it has one; this only tells you, so an app can
+   * show something better with {@link #navigate(String)} or {@link #setHTML(String)}.
+   *
+   * @param listener receives what failed, on the UI thread
+   */
+  void onLoadFailed(@NonNull Consumer<LoadFailure> listener);
+
+  /**
+   * Adds a listener that's called when the process that renders the page crashed or was killed,
+   * for example because the system ran out of memory. The window stays open but shows nothing
+   * useful; call {@link #navigate(String)} again to bring the page back.
+   *
+   * @param listener receives a short reason such as {@code "render process exited"}, on the UI
+   *     thread
+   */
+  void onCrashed(@NonNull Consumer<String> listener);
 
   /**
    * Adds a listener that's called with the theme of the operating system, as soon as the page has
@@ -773,6 +992,53 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder borderless(boolean borderless, boolean outline);
+
+    /**
+     * Sets which elements of a drag region start a window drag in a borderless window, see {@link
+     * DragRegionMode}. Defaults to {@link DragRegionMode#INHERIT_EXCEPT_CONTROLS}.
+     *
+     * @param mode the mode
+     * @return this builder
+     */
+    Builder dragRegionMode(@NonNull DragRegionMode mode);
+
+    /**
+     * Lets a file that the user drops on the page open in the page, the way a browser does:
+     * dropping an {@code .html} or {@code .pdf} file replaces the app with it. Defaults to {@code
+     * false}, so a dropped file does nothing unless the page handles it itself or you listen with
+     * {@link Webview#onFileDrop(java.util.function.Consumer)}.
+     *
+     * @param allow {@code true} to keep the behavior of a browser
+     * @return this builder
+     */
+    Builder fileNavigation(boolean allow);
+
+    /**
+     * Allows the context menu of the page, see {@link Webview#setContextMenuEnabled(boolean)}.
+     * Defaults to {@code true}.
+     *
+     * @param enabled {@code false} to block the menu of the web view
+     * @return this builder
+     */
+    Builder contextMenu(boolean enabled);
+
+    /**
+     * Decides what a page may do that needs permission, see {@link PermissionHandler}. Check
+     * {@link Webview#isPermissionAndDownloadControlSupported()}.
+     *
+     * @param handler the decision, called on the UI thread
+     * @return this builder
+     */
+    Builder onPermission(@NonNull PermissionHandler handler);
+
+    /**
+     * Decides what happens with the files that a page downloads, see {@link DownloadHandler}.
+     * Check {@link Webview#isPermissionAndDownloadControlSupported()}.
+     *
+     * @param handler the decision, called on the UI thread
+     * @return this builder
+     */
+    Builder onDownload(@NonNull DownloadHandler handler);
 
     /**
      * Marks this window as owned by {@code parent}, making it behave like a modal child/dialog

@@ -21,6 +21,10 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
 
 import io.avaje.webview.Backdrop;
+import io.avaje.webview.DownloadDecision;
+import io.avaje.webview.DownloadRequest;
+import io.avaje.webview.Permission;
+import io.avaje.webview.PermissionDecision;
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
@@ -394,6 +398,21 @@ public final class Win32WebView extends WebviewBase {
     requestedUrl = url;
     htmlNavigationStarted = false;
     webView2.navigate(url);
+  }
+
+  @Override
+  protected void setZoomImpl(double factor) {
+    if (controller != null && !closed) {
+      controller.putZoomFactor(factor);
+    }
+  }
+
+  @Override
+  protected void reloadImpl() {
+    if (webView2 != null && !closed) {
+      htmlNavigationStarted = false;
+      webView2.reload();
+    }
   }
 
   @Override
@@ -954,7 +973,7 @@ public final class Win32WebView extends WebviewBase {
   @Override
   protected void setPositionImpl(int x, int y) {
     try {
-      final var _ =
+      final var ok =
           (int)
               Win32.SetWindowPos.invokeExact(
                   hwnd,
@@ -964,6 +983,81 @@ public final class Win32WebView extends WebviewBase {
                   0,
                   0,
                   Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_NOSIZE);
+      final var now = getPositionImpl();
+      if (now == null || now[0] != x || now[1] != y) {
+        log.log(
+            System.Logger.Level.WARNING,
+            "setPosition({0}, {1}): SetWindowPos returned {2}, the window is at {3}, zoomed={4}, iconic={5}",
+            x,
+            y,
+            ok,
+            now == null ? "unknown" : now[0] + "," + now[1],
+            Win32.isZoomed(hwnd),
+            (int) Win32.IsIconic.invokeExact(hwnd) != 0);
+      }
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected void centerImpl() {
+    try (var a = Arena.ofConfined()) {
+      final var rect = a.allocate(Win32.RECT_LAYOUT);
+      final var _ = (int) Win32.GetWindowRect.invokeExact(hwnd, rect);
+      final var width = rect.get(JAVA_INT, 8) - rect.get(JAVA_INT, 0);
+      final var height = rect.get(JAVA_INT, 12) - rect.get(JAVA_INT, 4);
+      // SM_CXSCREEN 0, SM_CYSCREEN 1: the primary screen
+      final var screenWidth = (int) Win32.GetSystemMetrics.invokeExact(0);
+      final var screenHeight = (int) Win32.GetSystemMetrics.invokeExact(1);
+      setPositionImpl(Math.max(0, (screenWidth - width) / 2), Math.max(0, (screenHeight - height) / 2));
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected void setAlwaysOnTopImpl(boolean alwaysOnTop) {
+    try {
+      // HWND_TOPMOST is (HWND) -1, HWND_NOTOPMOST (HWND) -2
+      final var _ =
+          (int)
+              Win32.SetWindowPos.invokeExact(
+                  hwnd,
+                  MemorySegment.ofAddress(alwaysOnTop ? -1L : -2L),
+                  0,
+                  0,
+                  0,
+                  0,
+                  Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected void setResizableImpl(boolean resizable) {
+    try {
+      final var style = (int) Win32.GetWindowLong.invokeExact(hwnd, Win32.GWL_STYLE);
+      final var bits = Win32.WS_THICKFRAME | Win32.WS_MAXIMIZEBOX;
+      final var _ =
+          (int)
+              Win32.SetWindowLong.invokeExact(
+                  hwnd, Win32.GWL_STYLE, resizable ? style | bits : style & ~bits);
+      final var _ =
+          (int)
+              Win32.SetWindowPos.invokeExact(
+                  hwnd,
+                  MemorySegment.NULL,
+                  0,
+                  0,
+                  0,
+                  0,
+                  Win32.SWP_NOZORDER
+                      | Win32.SWP_NOACTIVATE
+                      | Win32.SWP_NOMOVE
+                      | Win32.SWP_NOSIZE
+                      | Win32.SWP_FRAMECHANGED);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
@@ -1111,6 +1205,13 @@ public final class Win32WebView extends WebviewBase {
           final var width = (int) (lParam & 0xFFFF);
           final var height = (int) ((lParam >> 16) & 0xFFFF);
           fireResized(toLogical(width), toLogical(height));
+        }
+        fireWindowStateMaybeChanged();
+        return 0;
+      }
+      case Win32.WM_MOVE -> {
+        if (hwnd != null) {
+          fireMoved();
         }
         return 0;
       }
@@ -1518,6 +1619,7 @@ public final class Win32WebView extends WebviewBase {
     // Safe to do from inside the controller callback, these are local COM calls with no IPC.
     addWebMessageHandler();
     addPermissionHandler();
+    registerDownloadHandler();
     addProcessFailedHandler();
     addNavigationStartingHandler();
     addNewWindowHandler();
@@ -1597,6 +1699,19 @@ public final class Win32WebView extends WebviewBase {
                     Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
         final var _ = (int) getIsSuccess.invokeExact(args, success);
         if (success.get(JAVA_INT, 0) == 0) {
+          // vtable[4] get_WebErrorStatus; 14 is OPERATION_CANCELED, which a veto or a newer
+          // navigation causes and which is no failure
+          final var status = a.allocate(JAVA_INT);
+          final var getStatus =
+              Linker.nativeLinker()
+                  .downcallHandle(
+                      Win32.vtableFn(args, 4), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+          final var _ = (int) getStatus.invokeExact(args, status);
+          if (status.get(JAVA_INT, 0) != 14) {
+            final var uri = lastStartedUri;
+            fireLoadFailed(
+                uri != null ? uri : "", status.get(JAVA_INT, 0), webErrorName(status.get(JAVA_INT, 0)));
+          }
           return 0;
         }
       }
@@ -1816,12 +1931,98 @@ public final class Win32WebView extends WebviewBase {
         if (strPtr.address() != 0) {
           final var json = strPtr.reinterpret(65536).getString(0, StandardCharsets.UTF_16LE);
           Win32.coTaskMemFree(strPtr);
-          onMessage(json);
+          if (json.contains("\"__avaje_wv_drop__\"")) {
+            handleFileDrop(args, json);
+          } else {
+            onMessage(json);
+          }
         }
       }
     } catch (final Throwable ignored) {
     }
     return 0;
+  }
+
+  /** Asks an object for another interface of it; {@code NULL} when it has none. */
+  private static MemorySegment queryInterface(Arena a, MemorySegment obj, String iid)
+      throws Throwable {
+    final var out = a.allocate(ADDRESS);
+    final var qi =
+        Linker.nativeLinker()
+            .downcallHandle(
+                Win32.vtableFn(obj, 0), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+    final var hr = (int) qi.invokeExact(obj, Win32.guid(a, iid), out);
+    return hr == 0 ? out.get(ADDRESS, 0) : MemorySegment.NULL;
+  }
+
+  /**
+   * The page posted the files of a drop as additional objects of a web message, the only way
+   * WebView2 gives out their paths. {@code ICoreWebView2WebMessageReceivedEventArgs2} has {@code
+   * get_AdditionalObjects} at slot 3; the collection has {@code get_Count} at 3 and {@code
+   * GetValueAtIndex} at 4; each {@code ICoreWebView2File} has {@code get_Path} at 3.
+   */
+  private void handleFileDrop(MemorySegment args, String json) {
+    try (var a = Arena.ofConfined()) {
+      final var args2 = queryInterface(a, args, "06fc7ab7-c90c-4297-9389-33ca01cf6d5e");
+      if (args2.address() == 0) {
+        log.log(ERROR, "The WebView2 runtime does not hand out the paths of dropped files");
+        return;
+      }
+      final var paths = new java.util.ArrayList<java.nio.file.Path>();
+      final var linker = Linker.nativeLinker();
+      final var pCollection = a.allocate(ADDRESS);
+      final var getObjects =
+          linker.downcallHandle(
+              Win32.vtableFn(args2, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+      if ((int) getObjects.invokeExact(args2, pCollection) == 0) {
+        final var collection = pCollection.get(ADDRESS, 0);
+        final var pCount = a.allocate(JAVA_INT);
+        final var getCount =
+            linker.downcallHandle(
+                Win32.vtableFn(collection, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+        final var _ = (int) getCount.invokeExact(collection, pCount);
+        final var getValue =
+            linker.downcallHandle(
+                Win32.vtableFn(collection, 4),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        for (int i = 0; i < pCount.get(JAVA_INT, 0); i++) {
+          final var pValue = a.allocate(ADDRESS);
+          if ((int) getValue.invokeExact(collection, i, pValue) != 0) {
+            continue;
+          }
+          final var value = pValue.get(ADDRESS, 0);
+          final var file = queryInterface(a, value, "f2c19559-6bc1-4583-a757-90021be9afec");
+          if (file.address() != 0) {
+            final var pPath = a.allocate(ADDRESS);
+            final var getPath =
+                linker.downcallHandle(
+                    Win32.vtableFn(file, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+            if ((int) getPath.invokeExact(file, pPath) == 0 && pPath.get(ADDRESS, 0).address() != 0) {
+              final var text = pPath.get(ADDRESS, 0);
+              paths.add(
+                  java.nio.file.Path.of(
+                      text.reinterpret(65536).getString(0, StandardCharsets.UTF_16LE)));
+              Win32.coTaskMemFree(text);
+            }
+            Win32.release(file);
+          }
+          Win32.release(value);
+        }
+        Win32.release(collection);
+      }
+      Win32.release(args2);
+      if (!paths.isEmpty()) {
+        fireFileDrop(paths, jsonInt(json, "x"), jsonInt(json, "y"));
+      }
+    } catch (final Throwable t) {
+      log.log(ERROR, "Reading the dropped files failed", t);
+    }
+  }
+
+  /** The number that follows {@code "name":} in a flat JSON object, or 0. */
+  private static int jsonInt(String json, String name) {
+    final var m = java.util.regex.Pattern.compile("\"" + name + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+    return m.find() ? Integer.parseInt(m.group(1)) : 0;
   }
 
   private void addPermissionHandler() {
@@ -1853,16 +2054,175 @@ public final class Win32WebView extends WebviewBase {
               .downcallHandle(
                   Win32.vtableFn(args, 4), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
       final var _ = (int) getKind.invokeExact(args, pKind);
-      if (pKind.get(JAVA_INT, 0) == Win32.COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ) {
+      if (permissionHandler != null) {
+        // ICoreWebView2PermissionRequestedEventArgs: get_Uri at 3, put_State at 7
+        final var pUri = a.allocate(ADDRESS);
+        final var getUri =
+            Linker.nativeLinker()
+                .downcallHandle(
+                    Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+        final var hr = (int) getUri.invokeExact(args, pUri);
+        final var origin = Win32.takeComString(hr, pUri.get(ADDRESS, 0));
+        final var permission =
+            switch (pKind.get(JAVA_INT, 0)) {
+              case 1 -> Permission.MICROPHONE;
+              case 2 -> Permission.CAMERA;
+              case 3 -> Permission.GEOLOCATION;
+              case 4 -> Permission.NOTIFICATIONS;
+              case Win32.COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ -> Permission.CLIPBOARD_READ;
+              default -> Permission.OTHER;
+            };
+        final var decision = decidePermission(origin, permission);
+        if (decision != PermissionDecision.DEFAULT) {
+          // WebView2 saves the state in the profile by default and then stops asking for this
+          // origin; the app decides each time, so the answer must not stick.
+          // ICoreWebView2PermissionRequestedEventArgs3: put_SavesInProfile at slot 12.
+          final var args3 = queryInterface(a, args, "e61670bc-3dce-4177-86d2-c629ae3cb6ac");
+          if (args3.address() != 0) {
+            final var putSaves =
+                Linker.nativeLinker()
+                    .downcallHandle(
+                        Win32.vtableFn(args3, 12), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+            final var _ = (int) putSaves.invokeExact(args3, 0);
+            final var release =
+                Linker.nativeLinker()
+                    .downcallHandle(Win32.vtableFn(args3, 2), FunctionDescriptor.of(JAVA_INT, ADDRESS));
+            final var _ = (int) release.invokeExact(args3);
+          }
+          final var putState =
+              Linker.nativeLinker()
+                  .downcallHandle(
+                      Win32.vtableFn(args, 7), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+          // COREWEBVIEW2_PERMISSION_STATE: 1 allow, 2 deny
+          final var _ = (int) putState.invokeExact(args, decision == PermissionDecision.ALLOW ? 1 : 2);
+          return 0;
+        }
+      }
+      // Without a handler of the app, reading the clipboard is allowed without asking, as on Linux
+      // (javascript-can-access-clipboard is on).
+      if (permissionHandler == null
+          && pKind.get(JAVA_INT, 0) == Win32.COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ) {
         final var putState =
             Linker.nativeLinker()
                 .downcallHandle(
                     Win32.vtableFn(args, 7), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-        putState.invokeExact(args, Win32.COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+        final var _ = (int) putState.invokeExact(args, Win32.COREWEBVIEW2_PERMISSION_STATE_ALLOW);
       }
     } catch (final Throwable ignored) {
     }
     return 0;
+  }
+
+  private boolean downloadRegistered;
+
+  @Override
+  protected void downloadHandlerChanged() {
+    dispatchImpl(this::registerDownloadHandler);
+  }
+
+  /**
+   * Listens for downloads, once and only when the app has a handler. {@code
+   * ICoreWebView2_4::add_DownloadStarting} is slot 75 and the interface is asked for by {@code
+   * QueryInterface}.
+   */
+  private void registerDownloadHandler() {
+    if (downloadRegistered || downloadHandler == null || webView2 == null) {
+      return;
+    }
+    downloadRegistered = true;
+    try (var a = Arena.ofConfined()) {
+      final var wv4 = queryInterface(a, webView2.raw(), "20d02d59-6df2-42dc-bd06-f98a694b1302");
+      if (wv4.address() == 0) {
+        return;
+      }
+      final var mh =
+          MethodHandles.lookup()
+              .findVirtual(
+                  Win32WebView.class,
+                  "onDownloadStarting",
+                  MethodType.methodType(
+                      int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      final var handler =
+          buildComObject(
+              Linker.nativeLinker()
+                  .upcallStub(
+                      mh, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS), arenaStubs));
+      final var add =
+          Linker.nativeLinker()
+              .downcallHandle(
+                  Win32.vtableFn(wv4, 75),
+                  FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+      final var _ = (int) add.invokeExact(wv4, handler, a.allocate(JAVA_LONG));
+    } catch (final Throwable t) {
+      log.log(ERROR, "could not listen for downloads", t);
+    }
+  }
+
+  /**
+   * {@code ICoreWebView2DownloadStartingEventArgs}: {@code get_DownloadOperation} 3, {@code
+   * put_Cancel} 5, {@code get_ResultFilePath} 6, {@code put_ResultFilePath} 7; the operation has
+   * {@code get_Uri} 9 and {@code get_MimeType} 11.
+   */
+  @SuppressWarnings("unused")
+  public int onDownloadStarting(MemorySegment self, MemorySegment sender, MemorySegment args) {
+    try (var a = Arena.ofConfined()) {
+      if (downloadHandler == null) {
+        return 0;
+      }
+      final var pOp = a.allocate(ADDRESS);
+      final var getOp =
+          Linker.nativeLinker()
+              .downcallHandle(
+                  Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+      final var _ = (int) getOp.invokeExact(args, pOp);
+      final var op = pOp.get(ADDRESS, 0);
+      final var uri = comString(a, op, 9);
+      final var mime = comString(a, op, 11);
+      final var path = comString(a, args, 6);
+      final var slash = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+      final var name = slash >= 0 ? path.substring(slash + 1) : path;
+      final var decision = decideDownload(new DownloadRequest(uri, name, mime));
+      switch (decision.action()) {
+        case CANCEL -> {
+          final var putCancel =
+              Linker.nativeLinker()
+                  .downcallHandle(
+                      Win32.vtableFn(args, 5), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+          final var _ = (int) putCancel.invokeExact(args, 1);
+        }
+        case SAVE -> {
+          final var target = decision.path().toAbsolutePath();
+          if (target.getParent() != null) {
+            java.nio.file.Files.createDirectories(target.getParent());
+          }
+          java.nio.file.Files.deleteIfExists(target);
+          final var putPath =
+              Linker.nativeLinker()
+                  .downcallHandle(
+                      Win32.vtableFn(args, 7), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+          final var _ =
+              (int)
+                  putPath.invokeExact(
+                      args, a.allocateFrom(target.toString(), StandardCharsets.UTF_16LE));
+        }
+        default -> {}
+      }
+    } catch (final Throwable t) {
+      log.log(ERROR, "download decision failed", t);
+    }
+    return 0;
+  }
+
+  /** Reads a {@code LPWSTR} getter at the given slot of a COM object. */
+  private static String comString(Arena a, MemorySegment obj, int slot) throws Throwable {
+    final var out = a.allocate(ADDRESS);
+    final var get =
+        Linker.nativeLinker()
+            .downcallHandle(
+                Win32.vtableFn(obj, slot), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+    final var hr = (int) get.invokeExact(obj, out);
+    return Win32.takeComString(hr, out.get(ADDRESS, 0));
   }
 
   private void addProcessFailedHandler() {
@@ -1885,8 +2245,54 @@ public final class Win32WebView extends WebviewBase {
     }
   }
 
+  /** The name of a {@code COREWEBVIEW2_WEB_ERROR_STATUS}. */
+  private static String webErrorName(int status) {
+    return switch (status) {
+      case 1 -> "certificate common name is incorrect";
+      case 2 -> "certificate expired";
+      case 3 -> "client certificate contains errors";
+      case 4 -> "certificate revoked";
+      case 5 -> "certificate is invalid";
+      case 6 -> "server unreachable";
+      case 7 -> "timeout";
+      case 8 -> "invalid server response";
+      case 9 -> "connection aborted";
+      case 10 -> "connection reset";
+      case 11 -> "disconnected";
+      case 12 -> "cannot connect";
+      case 13 -> "host name not resolved";
+      case 15 -> "redirect failed";
+      case 16 -> "unexpected error";
+      case 17 -> "authentication required";
+      case 18 -> "proxy authentication required";
+      default -> "unknown error " + status;
+    };
+  }
+
   @SuppressWarnings("unused")
   public int onProcessFailed(MemorySegment self, MemorySegment sender, MemorySegment args) {
+    try (var a = Arena.ofConfined()) {
+      // ICoreWebView2ProcessFailedEventArgs vtable[3] get_ProcessFailedKind
+      final var kind = a.allocate(JAVA_INT);
+      final var getKind =
+          Linker.nativeLinker()
+              .downcallHandle(
+                  Win32.vtableFn(args, 3), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+      final var _ = (int) getKind.invokeExact(args, kind);
+      fireCrashed(
+          switch (kind.get(JAVA_INT, 0)) {
+            case 0 -> "browser process exited";
+            case 1 -> "render process exited";
+            case 2 -> "render process unresponsive";
+            case 3 -> "frame render process exited";
+            case 4 -> "utility process exited";
+            case 5 -> "sandbox helper process exited";
+            case 6 -> "gpu process exited";
+            default -> "process failed";
+          });
+    } catch (final Throwable t) {
+      log.log(ERROR, "ProcessFailed handler failed", t);
+    }
     return 0;
   }
 

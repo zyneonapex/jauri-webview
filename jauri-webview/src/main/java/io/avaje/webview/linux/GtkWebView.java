@@ -17,6 +17,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.avaje.webview.Backdrop;
+import io.avaje.webview.DownloadDecision;
+import io.avaje.webview.DownloadRequest;
+import io.avaje.webview.Permission;
+import io.avaje.webview.PermissionDecision;
 import io.avaje.webview.Webview;
 import io.avaje.webview.WebviewAssetHandler;
 import io.avaje.webview.WebviewBase;
@@ -129,6 +133,19 @@ public final class GtkWebView extends WebviewBase {
   private MemorySegment realizeStub;
   /** Upcall stub for the native callback layoutStub. */
   private MemorySegment layoutStub;
+  /** Upcall stub for the native callback stateStub. */
+  private MemorySegment stateStub;
+  /** Upcall stub for "load-failed" of the web view. */
+  private MemorySegment loadFailedStub;
+  /** Upcall stub for "web-process-terminated" of the web view. */
+  private MemorySegment processTerminatedStub;
+
+  /** Upcall stubs for "permission-request", "download-started" and "decide-destination". */
+  private MemorySegment permissionStub;
+
+  private MemorySegment downloadStartedStub;
+  private MemorySegment decideDestinationStub;
+  private MemorySegment networkSession = MemorySegment.NULL;
 
   /** Constant {@code initialWidth}. */
   private int initialWidth;
@@ -239,9 +256,11 @@ public final class GtkWebView extends WebviewBase {
       final var surface = Gtk4.gtkNativeGetSurface(window);
       if (surface.address() != 0L) {
         GLib.gSignalHandlersDisconnectByFunc(surface, layoutStub);
+        GLib.gSignalHandlersDisconnectByFunc(surface, stateStub);
       }
       GLib.gSignalHandlersDisconnectByFunc(window, closeRequestStub);
       GLib.gSignalHandlersDisconnectByFunc(window, activeStub);
+      GLib.gSignalHandlersDisconnectByFunc(window, stateStub);
       GLib.gSignalHandlersDisconnectByFunc(window, realizeStub);
       Gtk4.gtkWidgetSetVisible(window, false);
       // "destroy" is emitted synchronously, so onWindowDestroy has already counted down
@@ -253,6 +272,12 @@ public final class GtkWebView extends WebviewBase {
       // stubs those signals point at are freed once callbackArena closes. Unhook them first.
       GLib.gSignalHandlersDisconnectByFunc(ucManager, msgStub);
       GLib.gSignalHandlersDisconnectByFunc(webView, loadChangedStub);
+      GLib.gSignalHandlersDisconnectByFunc(webView, loadFailedStub);
+      GLib.gSignalHandlersDisconnectByFunc(webView, processTerminatedStub);
+      GLib.gSignalHandlersDisconnectByFunc(webView, permissionStub);
+      if (networkSession.address() != 0L) {
+        GLib.gSignalHandlersDisconnectByFunc(networkSession, downloadStartedStub);
+      }
       GLib.gSignalHandlersDisconnectByFunc(webView, decidePolicyStub);
       LinuxAssets.unregister(webView);
       // Balances the g_object_ref_sink in initWindowAndWebView. gtk_window_set_child() doesn't
@@ -307,6 +332,20 @@ public final class GtkWebView extends WebviewBase {
     }
     try (var a = Arena.ofConfined()) {
       WebKit6.webkitWebViewLoadUri(webView, a.allocateFrom(url));
+    }
+  }
+
+  @Override
+  protected void setZoomImpl(double factor) {
+    if (!closed) {
+      WebKit6.webkitWebViewSetZoomLevel(webView, factor);
+    }
+  }
+
+  @Override
+  protected void reloadImpl() {
+    if (!closed) {
+      WebKit6.webkitWebViewReload(webView);
     }
   }
 
@@ -557,6 +596,13 @@ public final class GtkWebView extends WebviewBase {
   }
 
   @Override
+  protected void setResizableImpl(boolean resizable) {
+    if (!closed) {
+      Gtk4.gtkWindowSetResizable(window, resizable);
+    }
+  }
+
+  @Override
   protected void exitFullscreenImpl() {
     if (!closed) {
       Gtk4.gtkWindowUnfullscreen(window);
@@ -642,6 +688,152 @@ public final class GtkWebView extends WebviewBase {
   }
 
   /**
+   * "load-failed" signal of the web view: {@code gboolean(*)(WebKitWebView*, WebKitLoadEvent,
+   * const char* failing_uri, GError*, gpointer)}. A {@code GError} is {@code {guint32 domain; gint
+   * code; gchar* message}}. Returns {@code FALSE} so WebKit shows its own error page as before.
+   */
+  @SuppressWarnings("unused")
+  public int onLoadFailed(
+      MemorySegment view, int event, MemorySegment uri, MemorySegment error, MemorySegment data) {
+    try {
+      final var err = error.reinterpret(16);
+      final var code = err.get(java.lang.foreign.ValueLayout.JAVA_INT, 4);
+      // 302 is a cancelled load, 102 a load that a policy decision (onNavigate) interrupted
+      if (code != 302 && code != 102) {
+        final var message = err.get(java.lang.foreign.ValueLayout.ADDRESS, 8);
+        fireLoadFailed(
+            uri.address() == 0L ? "" : uri.reinterpret(4096).getString(0),
+            code,
+            message.address() == 0L ? "" : message.reinterpret(4096).getString(0));
+      }
+    } catch (final Throwable t) {
+      log.log(System.Logger.Level.ERROR, "load-failed handler failed", t);
+    }
+    return 0;
+  }
+
+  /**
+   * "web-process-terminated" signal: {@code void(*)(WebKitWebView*,
+   * WebKitWebProcessTerminationReason, gpointer)}.
+   */
+  @SuppressWarnings("unused")
+  public void onProcessTerminated(MemorySegment view, int reason, MemorySegment data) {
+    fireCrashed(
+        switch (reason) {
+          case 0 -> "web process crashed";
+          case 1 -> "web process exceeded its memory limit";
+          case 2 -> "web process terminated by the app";
+          default -> "web process terminated";
+        });
+  }
+
+  /** "permission-request": the page asks for something, the app may decide. */
+  @SuppressWarnings("unused")
+  public int onPermissionRequest(MemorySegment wv, MemorySegment request, MemorySegment data) {
+    try {
+      final var type = GLib.gTypeNameFromInstance(request);
+      final Permission permission =
+          switch (type) {
+            case "WebKitUserMediaPermissionRequest" ->
+                WebKit6.webkitUserMediaIsForVideo(request)
+                    ? Permission.CAMERA
+                    : Permission.MICROPHONE;
+            case "WebKitGeolocationPermissionRequest" -> Permission.GEOLOCATION;
+            case "WebKitNotificationPermissionRequest" -> Permission.NOTIFICATIONS;
+            default -> Permission.OTHER;
+          };
+      final var uri = WebKit6.webkitWebViewGetUri(wv);
+      final var origin = uri.address() == 0L ? "" : uri.reinterpret(Long.MAX_VALUE).getString(0);
+      switch (decidePermission(origin, permission)) {
+        case ALLOW -> {
+          WebKit6.webkitPermissionRequestAllow(request);
+          return 1;
+        }
+        case DENY -> {
+          WebKit6.webkitPermissionRequestDeny(request);
+          return 1;
+        }
+        default -> {
+          return 0;
+        }
+      }
+    } catch (final Throwable t) {
+      log.log(ERROR, "permission-request failed", t);
+      return 0;
+    }
+  }
+
+  /** "download-started" of the network session: hooks the destination decision, if the app has one. */
+  @SuppressWarnings("unused")
+  public void onDownloadStarted(MemorySegment session, MemorySegment download, MemorySegment data) {
+    if (downloadHandler == null) {
+      return;
+    }
+    GLib.gSignalConnect(download, "decide-destination", decideDestinationStub, MemorySegment.NULL);
+  }
+
+  /** "decide-destination" of a download: where does the file go. */
+  @SuppressWarnings("unused")
+  public int onDecideDestination(
+      MemorySegment download, MemorySegment suggestedName, MemorySegment data) {
+    try {
+      final var name =
+          suggestedName.address() == 0L
+              ? "download"
+              : suggestedName.reinterpret(Long.MAX_VALUE).getString(0);
+      final var decision =
+          decideDownload(
+              new DownloadRequest(
+                  WebKit6.webkitDownloadUri(download), name, WebKit6.webkitDownloadMimeType(download)));
+      if (decision.action() == DownloadDecision.Action.CANCEL) {
+        WebKit6.webkitDownloadCancel(download);
+        return 1;
+      }
+      final Path target;
+      if (decision.action() == DownloadDecision.Action.SAVE) {
+        target = decision.path().toAbsolutePath();
+        java.nio.file.Files.deleteIfExists(target);
+      } else {
+        target = uniqueInDownloads(name);
+      }
+      final var parent = target.getParent();
+      if (parent != null) {
+        java.nio.file.Files.createDirectories(parent);
+      }
+      WebKit6.webkitDownloadSetDestination(download, target.toString());
+      return 1;
+    } catch (final Throwable t) {
+      log.log(ERROR, "decide-destination failed", t);
+      return 0;
+    }
+  }
+
+  /** The downloads folder of the user, with a name that is not taken yet. */
+  private static Path uniqueInDownloads(String name) {
+    final var safe = Path.of(name).getFileName().toString();
+    final var folder = Path.of(System.getProperty("user.home"), "Downloads");
+    var candidate = folder.resolve(safe);
+    final var dot = safe.lastIndexOf('.');
+    final var stem = dot > 0 ? safe.substring(0, dot) : safe;
+    final var ext = dot > 0 ? safe.substring(dot) : "";
+    for (int i = 1; java.nio.file.Files.exists(candidate); i++) {
+      candidate = folder.resolve(stem + " (" + i + ")" + ext);
+    }
+    return candidate;
+  }
+
+  /**
+   * "notify::maximized" and "notify::fullscreened" of the window and "notify::state" of its
+   * surface: the window state may have changed.
+   */
+  @SuppressWarnings("unused")
+  public void onStateChanged(MemorySegment object, MemorySegment pspec, MemorySegment data) {
+    if (!closed) {
+      fireWindowStateMaybeChanged();
+    }
+  }
+
+  /**
    * "realize" signal: the window now has a {@code GdkSurface}, whose "layout" signal reports every
    * size change (user resize, maximize, tiling) that GTK4 no longer exposes on the window itself.
    */
@@ -651,6 +843,9 @@ public final class GtkWebView extends WebviewBase {
     if (surface.address() != 0L) {
       GLib.gSignalHandlersDisconnectByFunc(surface, layoutStub);
       GLib.gSignalConnect(surface, "layout", layoutStub, MemorySegment.NULL);
+      // minimized is a state of the surface; GTK has no property for it on the window
+      GLib.gSignalHandlersDisconnectByFunc(surface, stateStub);
+      GLib.gSignalConnect(surface, "notify::state", stateStub, MemorySegment.NULL);
     }
   }
 
@@ -824,6 +1019,87 @@ public final class GtkWebView extends WebviewBase {
               .bindTo(this);
       loadChangedStub = linker.upcallStub(loadMh, WebKit6.LOAD_CHANGED_DESC, callbackArena);
 
+      final var loadFailedMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onLoadFailed",
+                  MethodType.methodType(
+                      int.class,
+                      MemorySegment.class,
+                      int.class,
+                      MemorySegment.class,
+                      MemorySegment.class,
+                      MemorySegment.class))
+              .bindTo(this);
+      loadFailedStub =
+          linker.upcallStub(
+              loadFailedMh,
+              FunctionDescriptor.of(
+                  java.lang.foreign.ValueLayout.JAVA_INT,
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.JAVA_INT,
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.ADDRESS),
+              callbackArena);
+
+      final var terminatedMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onProcessTerminated",
+                  MethodType.methodType(
+                      void.class, MemorySegment.class, int.class, MemorySegment.class))
+              .bindTo(this);
+      processTerminatedStub =
+          linker.upcallStub(
+              terminatedMh,
+              FunctionDescriptor.ofVoid(
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.JAVA_INT,
+                  java.lang.foreign.ValueLayout.ADDRESS),
+              callbackArena);
+
+      final var permissionMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onPermissionRequest",
+                  MethodType.methodType(
+                      int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      final var threePointers =
+          FunctionDescriptor.of(
+              ValueLayout.JAVA_INT,
+              ValueLayout.ADDRESS,
+              ValueLayout.ADDRESS,
+              ValueLayout.ADDRESS);
+      permissionStub = linker.upcallStub(permissionMh, threePointers, callbackArena);
+      final var downloadStartedMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onDownloadStarted",
+                  MethodType.methodType(
+                      void.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      downloadStartedStub =
+          linker.upcallStub(
+              downloadStartedMh,
+              FunctionDescriptor.ofVoid(
+                  ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+              callbackArena);
+      final var decideDestinationMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onDecideDestination",
+                  MethodType.methodType(
+                      int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      decideDestinationStub = linker.upcallStub(decideDestinationMh, threePointers, callbackArena);
+
       // "decide-policy": gboolean(*)(WebKitWebView*, WebKitPolicyDecision*, type, gpointer)
       final var policyMh =
           lookup
@@ -875,6 +1151,16 @@ public final class GtkWebView extends WebviewBase {
               .bindTo(this);
       activeStub = linker.upcallStub(activeMh, Gtk4.NOTIFY_SIGNAL_DESC, callbackArena);
 
+      final var stateMh =
+          lookup
+              .findVirtual(
+                  GtkWebView.class,
+                  "onStateChanged",
+                  MethodType.methodType(
+                      void.class, MemorySegment.class, MemorySegment.class, MemorySegment.class))
+              .bindTo(this);
+      stateStub = linker.upcallStub(stateMh, Gtk4.NOTIFY_SIGNAL_DESC, callbackArena);
+
       // "realize": void(*)(GtkWidget*, gpointer)
       final var realizeMh =
           lookup
@@ -920,6 +1206,8 @@ public final class GtkWebView extends WebviewBase {
     GLib.gSignalConnect(window, "destroy", destroyStub, MemorySegment.NULL);
     GLib.gSignalConnect(window, "close-request", closeRequestStub, MemorySegment.NULL);
     GLib.gSignalConnect(window, "notify::is-active", activeStub, MemorySegment.NULL);
+    GLib.gSignalConnect(window, "notify::maximized", stateStub, MemorySegment.NULL);
+    GLib.gSignalConnect(window, "notify::fullscreened", stateStub, MemorySegment.NULL);
     GLib.gSignalConnect(window, "realize", realizeStub, MemorySegment.NULL);
     if (parentWindow.address() != 0L) {
       Gtk4.gtkWindowSetTransientFor(window, parentWindow);
@@ -960,7 +1248,14 @@ public final class GtkWebView extends WebviewBase {
     }
 
     GLib.gSignalConnect(webView, "load-changed", loadChangedStub, MemorySegment.NULL);
+    GLib.gSignalConnect(webView, "load-failed", loadFailedStub, MemorySegment.NULL);
+    GLib.gSignalConnect(webView, "web-process-terminated", processTerminatedStub, MemorySegment.NULL);
     GLib.gSignalConnect(webView, "decide-policy", decidePolicyStub, MemorySegment.NULL);
+    GLib.gSignalConnect(webView, "permission-request", permissionStub, MemorySegment.NULL);
+    networkSession = WebKit6.webkitWebViewGetNetworkSession(webView);
+    if (networkSession.address() != 0L) {
+      GLib.gSignalConnect(networkSession, "download-started", downloadStartedStub, MemorySegment.NULL);
+    }
     GLib.gSignalConnect(webView, "create", createStub, MemorySegment.NULL);
     setupJsBridge(POST_FN);
   }

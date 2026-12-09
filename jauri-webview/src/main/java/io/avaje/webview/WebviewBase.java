@@ -61,8 +61,10 @@ public abstract sealed class WebviewBase implements Webview
    * toggles maximize, and {@code window.jauri.window} gives the page the window buttons.
    *
    * <p>A region is marked the way Electron ({@code -webkit-app-region: drag}), Tauri ({@code
-   * data-tauri-drag-region}) or this library ({@code data-webview-drag}) does it; {@code no-drag}
-   * or {@code data-webview-no-drag} cuts a hole into it, for the buttons of a title bar.
+   * data-tauri-drag-region}) or this library ({@code data-jauri-drag-region} or {@code
+   * data-webview-drag}) does it; {@code no-drag} or {@code data-webview-no-drag} cuts a hole into
+   * it, for the buttons of a title bar. {@code __DRAG_MODE__} is replaced by the {@link
+   * DragRegionMode}.
    */
   private static final String APP_REGION_DRAG_JS =
       """
@@ -71,6 +73,9 @@ public abstract sealed class WebviewBase implements Webview
         function marked(el, name) {
           return el.hasAttribute(name) && el.getAttribute(name) !== 'false';
         }
+        var mode = '__DRAG_MODE__';
+        var controls = 'button, a[href], input, select, textarea, label, summary, '
+            + '[role="button"], [contenteditable=""], [contenteditable="true"]';
         function region(target) {
           var el = target;
           while (el instanceof HTMLElement) {
@@ -78,7 +83,14 @@ public abstract sealed class WebviewBase implements Webview
             if (r === 'no-drag' || marked(el, 'data-webview-no-drag')) {
               return null;
             }
-            if (r === 'drag' || marked(el, 'data-webview-drag') || marked(el, 'data-tauri-drag-region')) {
+            if (mode === 'INHERIT_EXCEPT_CONTROLS' && r !== 'drag' && el.matches(controls)) {
+              return null;
+            }
+            if (r === 'drag') {
+              return el;
+            }
+            if ((marked(el, 'data-jauri-drag-region') || marked(el, 'data-webview-drag')
+                || marked(el, 'data-tauri-drag-region')) && (mode !== 'STRICT' || el === target)) {
               return el;
             }
             el = el.parentElement;
@@ -96,8 +108,51 @@ public abstract sealed class WebviewBase implements Webview
           toggleMaximize: function() { return call('toggleMaximize'); },
           isMaximized: function() { return call('isMaximized'); },
           close: function() { return call('close'); },
-          startDrag: function() { return call('startDrag'); }
+          startDrag: function() { return call('startDrag'); },
+          state: function() { return call('state'); },
+          onStateChange: function(fn) { return listen('state', fn); },
+          onMaximizeChange: function(fn) { return listen('maximized', fn); },
+          __state__: function(state, maximized) { publish(state, maximized); }
         };
+        var listeners = [];
+        var current = { state: 'normal', maximized: false };
+        function listen(kind, fn) {
+          var entry = { kind: kind, fn: fn };
+          listeners.push(entry);
+          return function() {
+            var i = listeners.indexOf(entry);
+            if (i >= 0) { listeners.splice(i, 1); }
+          };
+        }
+        function show() {
+          var html = document.documentElement;
+          if (html) {
+            html.setAttribute('data-window-state', current.state);
+            html.setAttribute('data-window-maximized', String(current.maximized));
+          }
+        }
+        function publish(state, maximized) {
+          var stateChanged = state !== current.state;
+          var maximizedChanged = maximized !== current.maximized;
+          current = { state: state, maximized: maximized };
+          show();
+          listeners.slice().forEach(function(l) {
+            try {
+              if (l.kind === 'state' && stateChanged) { l.fn(state); }
+              if (l.kind === 'maximized' && maximizedChanged) { l.fn(maximized); }
+            } catch (e) { console.error(e); }
+          });
+        }
+        function start() {
+          show();
+          call('state').then(function(s) {
+            call('isMaximized').then(function(m) {
+              publish(String(s), m === true || m === 'true');
+            });
+          });
+        }
+        if (document.documentElement) { start(); }
+        else { document.addEventListener('DOMContentLoaded', start); }
         document.addEventListener('mousedown', function(e) {
           if (e.button !== 0 || e.detail > 1 || !region(e.target)) {
             return;
@@ -229,6 +284,14 @@ public abstract sealed class WebviewBase implements Webview
   private final List<BooleanSupplier> closeRequestedListeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<WindowSize>> resizeListeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<Boolean>> focusListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<LoadFailure>> loadFailedListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<String>> crashedListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<WindowPosition>> moveListeners = new CopyOnWriteArrayList<>();
+  private @Nullable WindowPosition lastPosition;
+  private final List<Consumer<WindowState>> windowStateListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<Boolean>> maximizedListeners = new CopyOnWriteArrayList<>();
+  private WindowState lastWindowState = WindowState.NORMAL;
+  private boolean lastMaximized;
   private final List<Consumer<Boolean>> themeListeners = new CopyOnWriteArrayList<>();
   /** The system theme as the page last reported it, {@code null} before the first report. */
   private Boolean systemDark;
@@ -265,9 +328,199 @@ public abstract sealed class WebviewBase implements Webview
       redirectConsole();
     }
     setupSystemTheme();
+    setupFileDrop();
     if (borderless) {
       setupAppRegionDrag();
     }
+  }
+
+  /**
+   * Script for dropped files. Without it a file dropped on the page replaces the page with the
+   * file. {@code __BLOCK__} says whether the app wants that. The listeners of the page run first;
+   * only a drop that nobody handled is stopped. {@code window.__jauri_file_drop__} is set when
+   * the app listens with {@link #onFileDrop}; then the page tells the native side what was
+   * dropped, which is the only way to get the paths (WebView2: additional objects of a web
+   * message).
+   */
+  private static final String FILE_DROP_JS =
+      """
+      (function() {
+        'use strict';
+        var block = __BLOCK__;
+        function hasFiles(e) {
+          var types = e.dataTransfer && e.dataTransfer.types;
+          if (!types) { return false; }
+          for (var i = 0; i < types.length; i++) {
+            if (types[i] === 'Files') { return true; }
+          }
+          return false;
+        }
+        window.addEventListener('dragover', function(e) {
+          if (!hasFiles(e) || e.defaultPrevented) { return; }
+          if (window.__jauri_file_drop__) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+          } else if (block) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'none';
+          }
+        }, false);
+        window.addEventListener('drop', function(e) {
+          if (!hasFiles(e)) { return; }
+          var wv = window.chrome && window.chrome.webview;
+          if (window.__jauri_file_drop__ && wv && typeof wv.postMessageWithAdditionalObjects === 'function') {
+            wv.postMessageWithAdditionalObjects(
+                JSON.stringify({ method: '__avaje_wv_drop__', x: Math.round(e.clientX), y: Math.round(e.clientY) }),
+                Array.prototype.slice.call(e.dataTransfer.files));
+          }
+          if (block && !e.defaultPrevented) { e.preventDefault(); }
+        }, false);
+      })();
+      """;
+
+  /** Stops the context menu that nobody handled; the page's own listeners run first. */
+  private static final String CONTEXT_MENU_JS =
+      """
+      window.addEventListener('contextmenu', function(e) {
+        if (window.__jauri_context_menu__ === false && !e.defaultPrevented) {
+          e.preventDefault();
+        }
+      }, false);
+      """;
+
+  private volatile boolean contextMenuEnabled = true;
+
+  /** Decides permissions of the page, set by the builder. */
+  protected volatile @Nullable PermissionHandler permissionHandler;
+  /** Decides downloads, set by the builder. */
+  protected volatile @Nullable DownloadHandler downloadHandler;
+
+  /** Called after the builder has set {@link #downloadHandler}; platforms hook up what they need. */
+  protected void downloadHandlerChanged() {}
+
+  /** Asks the app what a page may do; {@link PermissionDecision#DEFAULT} when it has no say. */
+  protected final PermissionDecision decidePermission(String origin, Permission permission) {
+    final var handler = permissionHandler;
+    if (handler == null) {
+      return PermissionDecision.DEFAULT;
+    }
+    try {
+      final var decision = handler.decide(origin, permission);
+      return decision == null ? PermissionDecision.DEFAULT : decision;
+    } catch (final Throwable t) {
+      log.log(ERROR, "onPermission failed, the web view decides", t);
+      return PermissionDecision.DEFAULT;
+    }
+  }
+
+  /** Asks the app what to do with a download; the default when it has no say. */
+  protected final DownloadDecision decideDownload(DownloadRequest request) {
+    final var handler = downloadHandler;
+    if (handler == null) {
+      return DownloadDecision.defaultBehavior();
+    }
+    try {
+      final var decision = handler.decide(request);
+      return decision == null ? DownloadDecision.defaultBehavior() : decision;
+    } catch (final Throwable t) {
+      log.log(ERROR, "onDownload failed, the web view decides", t);
+      return DownloadDecision.defaultBehavior();
+    }
+  }
+
+  @Override
+  public void setContextMenuEnabled(boolean enabled) {
+    contextMenuEnabled = enabled;
+    final var script = "window.__jauri_context_menu__ = " + enabled + ";";
+    setInitScript(script);
+    eval(script);
+  }
+
+  private volatile double zoomFactor = 1.0;
+
+  @Override
+  public void setZoom(double factor) {
+    if (!(factor > 0)) {
+      throw new IllegalArgumentException("The zoom must be above zero: " + factor);
+    }
+    zoomFactor = factor;
+    dispatchImpl(() -> setZoomImpl(factor));
+  }
+
+  @Override
+  public double getZoom() {
+    return zoomFactor;
+  }
+
+  /** Zooms the page, on the UI thread. */
+  protected void setZoomImpl(double factor) {}
+
+  private static final String CLEAR_SITE_DATA_JS =
+      """
+      (async function() {
+        try { localStorage.clear(); } catch (e) {}
+        try { sessionStorage.clear(); } catch (e) {}
+        try {
+          document.cookie.split(';').forEach(function(c) {
+            var name = c.split('=')[0].trim();
+            if (name) { document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/'; }
+          });
+        } catch (e) {}
+        try { if (window.caches) { for (const k of await caches.keys()) { await caches.delete(k); } } } catch (e) {}
+        try {
+          if (window.indexedDB && indexedDB.databases) {
+            for (const d of await indexedDB.databases()) { indexedDB.deleteDatabase(d.name); }
+          }
+        } catch (e) {}
+        try {
+          if (navigator.serviceWorker) {
+            for (const r of await navigator.serviceWorker.getRegistrations()) { await r.unregister(); }
+          }
+        } catch (e) {}
+      })();
+      """;
+
+  @Override
+  public void clearSiteData() {
+    eval(CLEAR_SITE_DATA_JS);
+  }
+
+  @Override
+  public void findInPage(@NonNull String text, boolean caseSensitive, boolean backwards) {
+    eval("window.find(" + jsonEscape(text) + ", " + caseSensitive + ", " + backwards + ", true);");
+  }
+
+  @Override
+  public void clearFind() {
+    eval("window.getSelection().removeAllRanges();");
+  }
+
+  @Override
+  public void print() {
+    eval("window.print();");
+  }
+
+  private void setupFileDrop() {
+    addUserScriptInternal(FILE_DROP_JS.replace("__BLOCK__", Boolean.toString(!fileNavigation)));
+    addUserScriptInternal(CONTEXT_MENU_JS);
+  }
+
+  private final List<Consumer<FileDrop>> fileDropListeners = new CopyOnWriteArrayList<>();
+
+  @Override
+  public void onFileDrop(@NonNull Consumer<FileDrop> listener) {
+    final var first = fileDropListeners.isEmpty();
+    fileDropListeners.add(listener);
+    if (first) {
+      // for the pages that load from now on, and the one that is showing
+      setInitScript("window.__jauri_file_drop__ = true;");
+      eval("window.__jauri_file_drop__ = true;");
+    }
+  }
+
+  /** Tells {@link #onFileDrop} listeners which files were dropped. */
+  protected final void fireFileDrop(List<java.nio.file.Path> paths, int x, int y) {
+    deliver(fileDropListeners, new FileDrop(List.copyOf(paths), x, y));
   }
 
   /**
@@ -327,6 +580,18 @@ public abstract sealed class WebviewBase implements Webview
     addUserScriptInternal(SYSTEM_THEME_JS);
   }
 
+  /** The drag mode of the web view being built, read by the constructor of {@link WebviewBase}. */
+  static final ThreadLocal<DragRegionMode> BUILDING_DRAG_MODE = new ThreadLocal<>();
+
+  /** Whether the web view being built keeps the navigation to dropped files, see the builder. */
+  static final ThreadLocal<Boolean> BUILDING_FILE_NAVIGATION = new ThreadLocal<>();
+
+  private final boolean fileNavigation =
+      java.util.Objects.requireNonNullElse(BUILDING_FILE_NAVIGATION.get(), Boolean.FALSE);
+
+  private final DragRegionMode dragRegionMode =
+      java.util.Objects.requireNonNullElse(BUILDING_DRAG_MODE.get(), DragRegionMode.INHERIT_EXCEPT_CONTROLS);
+
   private void setupAppRegionDrag() {
     bind(
         "__avaje_wv_drag__",
@@ -335,7 +600,7 @@ public abstract sealed class WebviewBase implements Webview
           return "null";
         });
     bind("__avaje_wv_window__", this::windowAction);
-    addUserScriptInternal(APP_REGION_DRAG_JS);
+    addUserScriptInternal(APP_REGION_DRAG_JS.replace("__DRAG_MODE__", dragRegionMode.name()));
   }
 
   /** Runs a window button of {@code window.jauri.window}; the argument arrives as {@code ["name"]}. */
@@ -354,6 +619,9 @@ public abstract sealed class WebviewBase implements Webview
       }
       case "isMaximized" -> {
         return Boolean.toString(isMaximized());
+      }
+      case "state" -> {
+        return "\"" + windowStateImpl().name().toLowerCase(java.util.Locale.ROOT) + "\"";
       }
       case "close" -> close();
       case "startDrag" -> startWindowDragImpl();
@@ -398,7 +666,8 @@ public abstract sealed class WebviewBase implements Webview
         () -> {
           syncBindScript();
           javaNavigationPending = true;
-          setHtmlImpl(html != null ? html : "");
+          loadedHtml = html != null ? html : "";
+          setHtmlImpl(loadedHtml);
         });
   }
 
@@ -408,7 +677,29 @@ public abstract sealed class WebviewBase implements Webview
         () -> {
           syncBindScript();
           javaNavigationPending = true;
+          loadedHtml = null;
           navigateImpl(url == null ? "about:blank" : url);
+        });
+  }
+
+  /** The last page that was handed over with {@link #setHTML}, for {@link #reload()}. */
+  private volatile @Nullable String loadedHtml;
+
+  @Override
+  public void reload() {
+    dispatchImpl(
+        () -> {
+          syncBindScript();
+          javaNavigationPending = true;
+          // A page that was handed over as a string has no address to load again, the engines
+          // would reload an empty page; so it is handed over again.
+          final var html = loadedHtml;
+          final var url = getPageUrlImpl();
+          if (html != null && (url.isEmpty() || url.startsWith("about:") || url.startsWith("data:"))) {
+            setHtmlImpl(html);
+          } else {
+            reloadImpl();
+          }
         });
   }
 
@@ -1174,6 +1465,191 @@ public abstract sealed class WebviewBase implements Webview
     deliver(resizeListeners, size);
   }
 
+  @Override
+  public @Nullable WindowPosition getPosition() {
+    return callOnUIThread(
+        () -> {
+          final var pos = getPositionImpl();
+          return pos == null ? null : new WindowPosition(pos[0], pos[1]);
+        });
+  }
+
+  @Override
+  public void setPosition(int x, int y) {
+    runOnUIThread(() -> setPositionImpl(x, y));
+  }
+
+  @Override
+  public void center() {
+    runOnUIThread(this::centerImpl);
+  }
+
+  @Override
+  public void onMoved(@NonNull Consumer<WindowPosition> listener) {
+    moveListeners.add(listener);
+  }
+
+  @Override
+  public void setAlwaysOnTop(boolean alwaysOnTop) {
+    runOnUIThread(() -> setAlwaysOnTopImpl(alwaysOnTop));
+  }
+
+  @Override
+  public void setResizable(boolean resizable) {
+    runOnUIThread(() -> setResizableImpl(resizable));
+  }
+
+  /** Centers the window, on the UI thread. Does nothing where the platform cannot place it. */
+  protected void centerImpl() {}
+
+  /**
+   * Runs the task right away when called on the UI thread, so that a call such as {@code
+   * setPosition} followed by {@code getPosition} in a listener sees the change, else queues it.
+   */
+  private void runOnUIThread(Runnable task) {
+    if (onUIThread()) {
+      task.run();
+    } else {
+      dispatchImpl(task);
+    }
+  }
+
+  /** Puts the window above the others or not, on the UI thread. */
+  protected void setAlwaysOnTopImpl(boolean alwaysOnTop) {}
+
+  /** Allows resizing by the user or not, on the UI thread. */
+  protected void setResizableImpl(boolean resizable) {}
+
+  /** Tells {@link #onMoved} listeners where the window is now, when that is a new place. */
+  protected final void fireMoved() {
+    if (moveListeners.isEmpty()) {
+      return;
+    }
+    final int[] pos;
+    try {
+      pos = getPositionImpl();
+    } catch (final RuntimeException e) {
+      return;
+    }
+    if (pos == null) {
+      return;
+    }
+    final var position = new WindowPosition(pos[0], pos[1]);
+    if (position.equals(lastPosition)) {
+      return;
+    }
+    lastPosition = position;
+    deliver(moveListeners, position);
+  }
+
+  /**
+   * The state of the window, on the UI thread. Full screen wins over minimized, minimized over
+   * maximized.
+   */
+  protected WindowState windowStateImpl() {
+    if (isFullscreenImpl()) {
+      return WindowState.FULLSCREEN;
+    }
+    if (isMinimizedImpl()) {
+      return WindowState.MINIMIZED;
+    }
+    return isMaximized() ? WindowState.MAXIMIZED : WindowState.NORMAL;
+  }
+
+  /**
+   * Looks at the window and reports a change of its state to the {@link #onWindowState}, {@link
+   * #onMaximized} and {@link #onUnmaximized} listeners and to a borderless page. Platform views
+   * call it on the UI thread whenever the system may have maximized, minimized, restored or
+   * full-screened the window; it is cheap and reports nothing when nothing changed.
+   */
+  protected final void fireWindowStateMaybeChanged() {
+    if (!borderless && windowStateListeners.isEmpty() && maximizedListeners.isEmpty()) {
+      return;
+    }
+    final WindowState state;
+    final boolean maximized;
+    try {
+      state = windowStateImpl();
+      maximized = isMaximized();
+    } catch (final RuntimeException e) {
+      log.log(DEBUG, "Could not read the window state", e);
+      return;
+    }
+    final var stateChanged = state != lastWindowState;
+    final var maximizedChanged = maximized != lastMaximized;
+    if (!stateChanged && !maximizedChanged) {
+      return;
+    }
+    lastWindowState = state;
+    lastMaximized = maximized;
+    if (stateChanged) {
+      deliver(windowStateListeners, state);
+    }
+    if (maximizedChanged) {
+      deliver(maximizedListeners, maximized);
+    }
+    if (borderless) {
+      evalImpl(STATE_EVENT_JS.formatted(state.name().toLowerCase(java.util.Locale.ROOT), maximized));
+    }
+  }
+
+  /** Tells the page of a borderless window; {@code %1$s} is the state, {@code %2$s} maximized. */
+  private static final String STATE_EVENT_JS =
+      "if (window.jauri && window.jauri.window && window.jauri.window.__state__) {"
+          + " window.jauri.window.__state__('%1$s', %2$s); }";
+
+  @Override
+  public void onLoadFailed(@NonNull Consumer<LoadFailure> listener) {
+    loadFailedListeners.add(listener);
+  }
+
+  @Override
+  public void onCrashed(@NonNull Consumer<String> listener) {
+    crashedListeners.add(listener);
+  }
+
+  /** Tells {@link #onLoadFailed} listeners that a page did not load; never for a cancelled one. */
+  protected final void fireLoadFailed(String url, int code, String description) {
+    log.log(DEBUG, "Page failed to load: {0} ({1}, {2})", url, code, description);
+    deliver(loadFailedListeners, new LoadFailure(url, code, description));
+  }
+
+  /** Tells {@link #onCrashed} listeners that the rendering process is gone. */
+  protected final void fireCrashed(String reason) {
+    log.log(WARNING, "The rendering process of the web view stopped: {0}", reason);
+    deliver(crashedListeners, reason);
+  }
+
+  @Override
+  public WindowState getWindowState() {
+    return callOnUIThread(this::windowStateImpl);
+  }
+
+  @Override
+  public void onWindowState(@NonNull Consumer<WindowState> listener) {
+    windowStateListeners.add(listener);
+  }
+
+  @Override
+  public void onMaximized(@NonNull Runnable listener) {
+    maximizedListeners.add(
+        maximized -> {
+          if (maximized) {
+            listener.run();
+          }
+        });
+  }
+
+  @Override
+  public void onUnmaximized(@NonNull Runnable listener) {
+    maximizedListeners.add(
+        maximized -> {
+          if (!maximized) {
+            listener.run();
+          }
+        });
+  }
+
   /** Reports focus to {@link #onFocusChanged} listeners when it has changed. */
   protected final void fireFocusChanged(boolean focused) {
     if (lastFocused != null && lastFocused == focused) {
@@ -1190,6 +1666,13 @@ public abstract sealed class WebviewBase implements Webview
    */
   protected final void firePageLoaded(String url) {
     onPageLoadedImpl();
+    if (!contextMenuEnabled) {
+      evalImpl("window.__jauri_context_menu__ = false;");
+    }
+    if (!fileDropListeners.isEmpty()) {
+      // the init script can miss a page that is already loading, a drop comes after the load
+      evalImpl("window.__jauri_file_drop__ = true;");
+    }
     // Safety net: the document-start script can miss a page, this one reaches the loaded page.
     if (shownBackdrop != Backdrop.NONE) {
       evalImpl(backdropScript(shownBackdrop));
@@ -1293,6 +1776,9 @@ public abstract sealed class WebviewBase implements Webview
    * @param url the address to load
    */
   protected abstract void navigateImpl(String url);
+
+  /** Loads the current page again, on the UI thread. */
+  protected abstract void reloadImpl();
 
   protected abstract String getPageUrlImpl();
 

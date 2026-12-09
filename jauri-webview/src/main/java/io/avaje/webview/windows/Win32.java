@@ -94,6 +94,8 @@ final class Win32 {
   static final int WM_CLOSE = 0x0010;
   /** Win32 constant {@code WM_SIZE}. */
   static final int WM_SIZE = 0x0005;
+  /** Win32 constant {@code WM_MOVE}. */
+  static final int WM_MOVE = 0x0003;
   /** {@code WM_SIZE} {@code wParam} when the window was minimized; the client size is then 0x0. */
   static final int SIZE_MINIMIZED = 1;
   /** Win32 constant {@code WM_QUIT}. */
@@ -183,9 +185,9 @@ final class Win32 {
   // COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC = 0
   /** Win32 constant {@code COREWEBVIEW2_MOVE_FOCUS_PROGRAMMATIC}. */
   static final int COREWEBVIEW2_MOVE_FOCUS_PROGRAMMATIC = 0;
-  // COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 9
+  // COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 6 (9 is AUTOPLAY)
   /** Win32 constant {@code COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ}. */
-  static final int COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 9;
+  static final int COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ = 6;
   // COREWEBVIEW2_PERMISSION_STATE_ALLOW = 1
   /** Win32 constant {@code COREWEBVIEW2_PERMISSION_STATE_ALLOW}. */
   static final int COREWEBVIEW2_PERMISSION_STATE_ALLOW = 1;
