@@ -450,7 +450,21 @@ public final class Win32WebView extends WebviewBase {
     applySystemButtons();
     if (controller != null) {
       controller.putDefaultBackgroundColor(
-          backdrop != Backdrop.NONE || explicitTransparent ? 0 : 0xFFFFFFFF);
+          backdrop != Backdrop.NONE || explicitTransparent ? 0 : pageColor());
+    }
+  }
+
+  /** The color behind the page as {@code 0xAARRGGBB}, opaque: the app's, or white. */
+  private int pageColor() {
+    return backgroundRgb >= 0 ? 0xFF000000 | backgroundRgb : 0xFFFFFFFF;
+  }
+
+  @Override
+  protected void setBackgroundColorImpl(int rgb) {
+    // WebView2 paints this behind the page; it only honours opaque colors and fully transparent
+    if (controller != null && !closed && !explicitTransparent && currentBackdrop == Backdrop.NONE
+        && !transparent) {
+      controller.putDefaultBackgroundColor(0xFF000000 | rgb);
     }
   }
 
@@ -1525,6 +1539,8 @@ public final class Win32WebView extends WebviewBase {
     Win32.applyDarkMode(hwnd, isDarkTheme());
     if (transparent) {
       applyTransparency();
+    } else if (backgroundRgb >= 0) {
+      controller.putDefaultBackgroundColor(pageColor());
     }
     setupJsBridge(POST_FN); // nativeAddUserScript nests a pump, which is fine from msgWndProc
     resizeWidget(hwnd);

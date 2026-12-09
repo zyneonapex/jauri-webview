@@ -27,6 +27,7 @@ final class WebviewBuilder implements Builder {
   private String rememberId;
   private TitleBar titleBar = TitleBar.SYSTEM;
   private CornerStyle cornerStyle = CornerStyle.DEFAULT;
+  private int backgroundColor = -1;
   /** Whether a borderless window keeps its native outline. */
   private boolean outline;
   private MemorySegment parent = MemorySegment.NULL;
@@ -125,6 +126,12 @@ final class WebviewBuilder implements Builder {
   @Override
   public WebviewBuilder titleBarOverlay(boolean overlay) {
     this.titleBarOverlay = overlay;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder backgroundColor(int rgb) {
+    this.backgroundColor = rgb & 0xFFFFFF;
     return this;
   }
 
@@ -279,6 +286,9 @@ final class WebviewBuilder implements Builder {
     }
     if (cornerStyle != CornerStyle.DEFAULT) {
       view.setCornerStyle(cornerStyle);
+    }
+    if (backgroundColor >= 0) {
+      view.setBackgroundColor(backgroundColor);
     }
     if (backdrop != Backdrop.NONE) {
       view.setBackdrop(backdrop, backdropFallbacks);

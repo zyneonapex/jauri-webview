@@ -38,7 +38,12 @@ final class LinuxFileDialog {
     FOLDER
   }
 
-  private record Pending(Kind kind, Consumer<List<Path>> done) {}
+  /**
+   * A dialog that is open. {@code parent} and {@code cancellable} are addresses, the cancellable
+   * is a reference this class owns until the dialog is answered or cancelled.
+   */
+  private record Pending(
+      Kind kind, long parent, MemorySegment cancellable, Consumer<List<Path>> done) {}
 
   private static final Linker LINKER = Linker.nativeLinker();
   private static final SymbolLookup LOOKUP =
@@ -97,7 +102,10 @@ final class LinuxFileDialog {
         setFilters(a, dialog, filters);
       }
       final var id = IDS.incrementAndGet();
-      PENDING.put(id, new Pending(kind, done));
+      // Lets the window take the dialog down with it
+      final var cancellable =
+          (MemorySegment) handle("g_cancellable_new", FunctionDescriptor.of(ADDRESS)).invokeExact();
+      PENDING.put(id, new Pending(kind, parent.address(), cancellable, done));
       final var open =
           switch (kind) {
             case OPEN -> "gtk_file_dialog_open";
@@ -106,11 +114,41 @@ final class LinuxFileDialog {
             case FOLDER -> "gtk_file_dialog_select_folder";
           };
       handle(open, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS))
-          .invoke(dialog, parent, MemorySegment.NULL, callback(), MemorySegment.ofAddress(id));
+          .invoke(dialog, parent, cancellable, callback(), MemorySegment.ofAddress(id));
       // The running dialog holds its own reference
       GLib.gObjectUnref(dialog);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Cancels the dialogs that belong to a window that is going away, and answers them with no file.
+   * A dialog that outlives its parent window is not safe: GTK answers it later, against a window
+   * that is gone.
+   *
+   * @param parent the {@code GtkWindow*} that is about to be destroyed
+   */
+  static void cancelFor(MemorySegment parent) {
+    for (final var entry : PENDING.entrySet()) {
+      final var pending = entry.getValue();
+      if (pending.parent() != parent.address() || !PENDING.remove(entry.getKey(), pending)) {
+        continue;
+      }
+      try {
+        handle("g_cancellable_cancel", FunctionDescriptor.ofVoid(ADDRESS))
+            .invoke(pending.cancellable());
+        GLib.gObjectUnref(pending.cancellable());
+      } catch (final Throwable t) {
+        System.getLogger(LinuxFileDialog.class.getName())
+            .log(System.Logger.Level.ERROR, "A file dialog could not be cancelled", t);
+      }
+      try {
+        pending.done().accept(List.of());
+      } catch (final Throwable t) {
+        System.getLogger(LinuxFileDialog.class.getName())
+            .log(System.Logger.Level.ERROR, "A file dialog listener failed", t);
+      }
     }
   }
 
@@ -177,6 +215,10 @@ final class LinuxFileDialog {
     final var pending = PENDING.remove(data.address());
     if (pending == null) {
       return;
+    }
+    try {
+      GLib.gObjectUnref(pending.cancellable());
+    } catch (final Throwable ignored) {
     }
     var paths = List.<Path>of();
     try (var a = Arena.ofConfined()) {

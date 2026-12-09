@@ -1030,6 +1030,25 @@ public abstract sealed class WebviewBase implements Webview
   /** Called on the UI thread each time a page finished loading, before the listeners hear of it. */
   protected void onPageLoadedImpl() {}
 
+  /** The color behind the page as {@code 0xRRGGBB}, or -1 while the app set none. */
+  protected volatile int backgroundRgb = -1;
+
+  @Override
+  public void setBackgroundColor(int rgb) {
+    final var color = rgb & 0xFFFFFF;
+    backgroundRgb = color;
+    dispatchImpl(() -> setBackgroundColorImpl(color));
+  }
+
+  /**
+   * Paints the color behind the page, on the UI thread. A view that is see-through, because the
+   * window is transparent or shows a backdrop, leaves it alone and uses {@link #backgroundRgb}
+   * when the backdrop goes away.
+   *
+   * @param rgb the color as {@code 0xRRGGBB}
+   */
+  protected void setBackgroundColorImpl(int rgb) {}
+
   @Override
   public void setCornerStyle(@NonNull CornerStyle cornerStyle) {
     java.util.Objects.requireNonNull(cornerStyle, "cornerStyle");

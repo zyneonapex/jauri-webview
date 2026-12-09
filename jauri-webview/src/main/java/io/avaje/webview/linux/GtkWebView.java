@@ -235,6 +235,7 @@ public final class GtkWebView extends WebviewBase {
   private void doGtkClose() {
     saveWindowState();
     if (!windowDestroyed && window != null && window.address() != 0L) {
+      LinuxFileDialog.cancelFor(window);
       final var surface = Gtk4.gtkNativeGetSurface(window);
       if (surface.address() != 0L) {
         GLib.gSignalHandlersDisconnectByFunc(surface, layoutStub);
@@ -266,6 +267,20 @@ public final class GtkWebView extends WebviewBase {
     if (parentWindow.address() != 0L) {
       Gtk4.gtkWidgetSetSensitive(parentWindow, true);
     }
+  }
+
+  @Override
+  protected void setBackgroundColorImpl(int rgb) {
+    // A transparent window leaves it to the desktop behind it
+    if (closed || transparent || webView == null || webView.address() == 0L) {
+      return;
+    }
+    WebKit6.webkitWebViewSetBackgroundColor(
+        webView,
+        ((rgb >> 16) & 0xFF) / 255f,
+        ((rgb >> 8) & 0xFF) / 255f,
+        (rgb & 0xFF) / 255f,
+        1f);
   }
 
   @Override

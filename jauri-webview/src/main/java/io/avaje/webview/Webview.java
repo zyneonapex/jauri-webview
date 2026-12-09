@@ -354,6 +354,20 @@ public interface Webview extends Closeable, Runnable {
   void setCornerStyle(@NonNull CornerStyle cornerStyle);
 
   /**
+   * Sets the color behind the page: what shows before the first page has painted, while it loads,
+   * and wherever the page itself has no background. Without a call the web view keeps the color
+   * of the system, white on Windows and Linux.
+   *
+   * <p>It has no effect while the window is {@linkplain Builder#transparent(boolean) transparent}
+   * or shows a {@linkplain Builder#backdrop(Backdrop, Backdrop...) backdrop}; the color is kept
+   * and comes back when a backdrop is switched to {@link Backdrop#NONE}. A page that paints its
+   * own background covers it.
+   *
+   * @param rgb the color as {@code 0xRRGGBB}, any alpha bits are ignored
+   */
+  void setBackgroundColor(int rgb);
+
+  /**
    * Shows the buttons of the system, minimize, maximize and close, over a borderless window, the
    * way Electron's {@code titleBarOverlay} does. See {@link Builder#titleBarOverlay(boolean)}.
    *
@@ -911,6 +925,19 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder cornerStyle(@NonNull CornerStyle cornerStyle);
+
+    /**
+     * Sets the color behind the page, see {@link Webview#setBackgroundColor(int)}. Not set by
+     * default. Ignored while the window is transparent or shows a backdrop.
+     *
+     * <pre>{@code
+     * Webview.builder().backgroundColor(0x1E1E2E).html("<h1>Dark</h1>").build();
+     * }</pre>
+     *
+     * @param rgb the color as {@code 0xRRGGBB}
+     * @return this builder
+     */
+    Builder backgroundColor(int rgb);
 
     /**
      * Shows the buttons of the system, minimize, maximize and close, over the top right corner of a

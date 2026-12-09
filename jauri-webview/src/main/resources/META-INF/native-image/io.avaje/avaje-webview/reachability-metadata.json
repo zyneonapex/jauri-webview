@@ -656,6 +656,17 @@
           "jdouble",
           "jdouble",
           "jdouble",
+          "jdouble"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jdouble",
+          "jdouble",
+          "jdouble",
           "jdouble",
           "void*"
         ]

@@ -752,7 +752,9 @@ public final class CocoaWebView extends WebviewBase {
    */
   private void setSeeThrough(Arena a, boolean seeThrough) throws Throwable {
     final var linker = Linker.nativeLinker();
-    final var flag = seeThrough ? 0 : 1;
+    // The app's own color shows through the web view, so the web view stops painting white
+    final var custom = !seeThrough && backgroundRgb >= 0;
+    final var flag = seeThrough || custom ? 0 : 1;
     linker
         .downcallHandle(
             MSG_SEND_ADDR,
@@ -762,9 +764,11 @@ public final class CocoaWebView extends WebviewBase {
     sendVoid1(
         nsWindow,
         sel(a, "setBackgroundColor:"),
-        send0(
-            ObjC.getClass(a, "NSColor"),
-            sel(a, seeThrough ? "clearColor" : "windowBackgroundColor")));
+        custom
+            ? srgbColor(a, backgroundRgb)
+            : send0(
+                ObjC.getClass(a, "NSColor"),
+                sel(a, seeThrough ? "clearColor" : "windowBackgroundColor")));
     final var number =
         (MemorySegment)
             linker
@@ -785,6 +789,42 @@ public final class CocoaWebView extends WebviewBase {
                 ValueLayout.ADDRESS,
                 ValueLayout.ADDRESS))
         .invokeExact(wkWebView, sel(a, "setValue:forKey:"), number, nsString(a, "drawsBackground"));
+  }
+
+  /** An {@code NSColor} for {@code 0xRRGGBB}, via {@code +colorWithSRGBRed:green:blue:alpha:}. */
+  private static MemorySegment srgbColor(Arena a, int rgb) throws Throwable {
+    return (MemorySegment)
+        Linker.nativeLinker()
+            .downcallHandle(
+                MSG_SEND_ADDR,
+                FunctionDescriptor.of(
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE))
+            .invokeExact(
+                ObjC.getClass(a, "NSColor"),
+                sel(a, "colorWithSRGBRed:green:blue:alpha:"),
+                ((rgb >> 16) & 0xFF) / 255.0,
+                ((rgb >> 8) & 0xFF) / 255.0,
+                (rgb & 0xFF) / 255.0,
+                1.0);
+  }
+
+  @Override
+  protected void setBackgroundColorImpl(int rgb) {
+    // A transparent window or a backdrop needs the web view see-through
+    if (closed || transparent || explicitTransparent || effectView != null) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      setSeeThrough(a, false);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
   }
 
   @Override

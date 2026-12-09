@@ -76,7 +76,7 @@ The artifacts are in the Maven repository of Zyneon Studios.
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.39</version>
+    <version>0.41</version>
 </dependency>
 ```
 
@@ -88,7 +88,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.zyneonstudios.apex:jauri-webview:0.39")
+    implementation("com.zyneonstudios.apex:jauri-webview:0.41")
 }
 ```
 
@@ -214,6 +214,24 @@ Webview webview = Webview.builder()
 header { padding-right: var(--webview-controls-width, 0px); } /* keep the corner free */
 ```
 
+
+### Background Color
+
+The color behind the page, shown while it loads and wherever the page paints no background of its own, so a dark app does
+not flash white:
+
+```java
+Webview webview = Webview.builder()
+    .backgroundColor(0x1E1E2E)      // 0xRRGGBB
+    .html("<h1>Dark</h1>")
+    .build();
+
+webview.setBackgroundColor(0x181825); // later, from any thread
+```
+
+Not set by default (the system color, white on Windows and Linux). It has no effect while the window is
+[transparent](#transparent-windows) or shows a [backdrop](#system-backdrops-mica-acrylic-macos-vibrancy), and comes back when
+the backdrop is switched to `Backdrop.NONE`. A page that sets its own `background` covers it.
 
 ### Transparent Windows
 
