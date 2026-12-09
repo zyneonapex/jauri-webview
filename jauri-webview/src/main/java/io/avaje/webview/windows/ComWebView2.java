@@ -13,23 +13,41 @@ import java.nio.charset.StandardCharsets;
 /** Typed wrapper around {@code ICoreWebView2}. */
 final class ComWebView2 {
 
+  /** The COM interface pointer. */
   private final MemorySegment ptr;
+  /** Downcall handle: {@code getSettings}. */
   private final MethodHandle getSettings;
+  /** Downcall handle: {@code getSource}. */
   private final MethodHandle getSource;
+  /** Downcall handle: {@code navigate}. */
   private final MethodHandle navigate;
+  /** Downcall handle: {@code navigateToString}. */
   private final MethodHandle navigateToString;
+  /** {@code add_WebMessageReceived}. */
   private final MethodHandle addWebMessageRcvd;
+  /** {@code add_PermissionRequested}. */
   private final MethodHandle addPermissionReq;
+  /** {@code add_NavigationCompleted}. */
   private final MethodHandle addNavCompleted;
+  /** Downcall handle: {@code addNavStarting}. */
   private final MethodHandle addNavStarting;
+  /** Downcall handle: {@code addFrameNavStarting}. */
   private final MethodHandle addFrameNavStarting;
+  /** Downcall handle: {@code addNewWindowReq}. */
   private final MethodHandle addNewWindowReq;
+  /** Downcall handle: {@code removeNavCompleted}. */
   private final MethodHandle removeNavCompleted;
+  /** {@code AddScriptToExecuteOnDocumentCreated}. */
   private final MethodHandle addScriptOnDoc;
+  /** Downcall handle: {@code removeScript}. */
   private final MethodHandle removeScript;
+  /** {@code ExecuteScript}. */
   private final MethodHandle executeScript;
+  /** {@code add_WebResourceRequested}. */
   private final MethodHandle addWebResourceRequested;
+  /** {@code AddWebResourceRequestedFilter}. */
   private final MethodHandle addWebResourceRequestedFilter;
+  /** Downcall handle: {@code openDevToolsWindow}. */
   private final MethodHandle openDevToolsWindow;
 
   /**
@@ -82,6 +100,7 @@ final class ComWebView2 {
     }
   }
 
+  /** Releases the COM reference; the wrapper is unusable afterwards. */
   void release() {
     Win32.release(ptr);
   }
@@ -208,6 +227,9 @@ final class ComWebView2 {
 
   /**
    * Calls {@code ICoreWebView2::add_NavigationCompleted} and returns the EventRegistrationToken.
+   *
+   * @param handler the COM event handler
+   * @return the registration token, for {@code remove_NavigationCompleted}
    */
   long addNavigationCompleted(MemorySegment handler) {
     try (var a = Arena.ofConfined()) {
@@ -264,7 +286,11 @@ final class ComWebView2 {
     }
   }
 
-  /** Calls {@code ICoreWebView2::remove_NavigationCompleted} with the given token. */
+  /**
+   * Calls {@code ICoreWebView2::remove_NavigationCompleted} with the given token.
+   *
+   * @param token the registration token returned when the handler was added
+   */
   void removeNavigationCompleted(long token) {
     try {
       final var _ = (int) removeNavCompleted.invokeExact(ptr, token);

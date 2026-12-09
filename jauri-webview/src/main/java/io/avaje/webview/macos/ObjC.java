@@ -27,7 +27,9 @@ import java.lang.invoke.MethodHandle;
  */
 final class ObjC {
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
+  /** Symbol lookup of the native library {@code objc_lib}. */
   private static final SymbolLookup OBJC_LIB =
       SymbolLookup.libraryLookup("libobjc.A.dylib", Arena.global());
 
@@ -114,12 +116,15 @@ final class ObjC {
   static final MethodHandle MSG_SEND_0 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
 
+  /** Downcall handle: msg send 1. */
   private static final MethodHandle MSG_SEND_1 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: msg send 2. */
   private static final MethodHandle MSG_SEND_2 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR, FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+  /** Downcall handle: msg send 3. */
   private static final MethodHandle MSG_SEND_3 =
       LINKER.downcallHandle(
           MSG_SEND_ADDR,
@@ -134,6 +139,7 @@ final class ObjC {
   private static final MethodHandle MSG_SEND_VOID_0 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
 
+  /** Downcall handle: msg send void 1. */
   private static final MethodHandle MSG_SEND_VOID_1 =
       LINKER.downcallHandle(MSG_SEND_ADDR, FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS));
 
@@ -305,17 +311,22 @@ final class ObjC {
   private static final MethodHandle BLOCK_INVOKE_VOID =
       LINKER.downcallHandle(FunctionDescriptor.ofVoid(ADDRESS));
 
+  /** Downcall handle: block invoke id. */
   private static final MethodHandle BLOCK_INVOKE_ID =
       LINKER.downcallHandle(FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
 
+  /** Downcall handle: block invoke bool. */
   private static final MethodHandle BLOCK_INVOKE_BOOL =
       LINKER.downcallHandle(FunctionDescriptor.ofVoid(ADDRESS, JAVA_BYTE));
 
+  /** Downcall handle: block invoke long. */
   private static final MethodHandle BLOCK_INVOKE_LONG =
       LINKER.downcallHandle(FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG));
 
+  /** Constant {@code BLOCK_INVOKE_OFFSET}. */
   private static final long BLOCK_INVOKE_OFFSET = 16;
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(SymbolLookup lib, String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         lib.find(sym).orElseThrow(() -> new UnsatisfiedLinkError("ObjC symbol not found: " + sym)),
@@ -446,7 +457,12 @@ final class ObjC {
     }
   }
 
-  /** {@code [recv respondsToSelector:sel]}, to guard selectors newer macOS versions added. */
+  /**
+   * {@code [recv respondsToSelector:sel]}, to guard selectors newer macOS versions added.
+   *
+   * @param a the arena that owns the native allocations
+   * @return {@code true} if the object implements the selector
+   */
   static boolean respondsTo(Arena a, MemorySegment recv, MemorySegment sel) {
     try {
       return (byte) MSG_SEND_BOOL_1.invokeExact(recv, sel(a, "respondsToSelector:"), sel) != 0;
@@ -567,5 +583,6 @@ final class ObjC {
     }
   }
 
+  /** Not instantiable. */
   private ObjC() {}
 }

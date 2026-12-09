@@ -19,8 +19,26 @@ public record WebviewAsset(int status, String contentType, Map<String, String> h
       throw new IllegalArgumentException("Invalid status " + status);
     }
     Objects.requireNonNull(contentType, "contentType");
+    checkHeader(contentType);
     headers = headers == null ? Map.of() : Map.copyOf(headers);
+    headers.forEach(
+        (name, value) -> {
+          checkHeader(name);
+          checkHeader(value);
+        });
     body = body == null ? new byte[0] : body;
+  }
+
+  /**
+   * Rejects line breaks and NUL in header names and values, which would let a value inject further
+   * headers.
+   *
+   * @param text a header name or value
+   */
+  private static void checkHeader(String text) {
+    if (text == null || text.indexOf('\r') >= 0 || text.indexOf('\n') >= 0 || text.indexOf('\0') >= 0) {
+      throw new IllegalArgumentException("Invalid header text: " + text);
+    }
   }
 
   /**

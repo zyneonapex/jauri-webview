@@ -11,12 +11,19 @@ import java.lang.invoke.MethodHandle;
 /** Typed wrapper around {@code ICoreWebView2Controller}. */
 final class ComController {
 
+  /** The COM interface pointer. */
   private final MemorySegment ptr;
+  /** {@code put_IsVisible}. */
   private final MethodHandle putIsVisible;
+  /** {@code put_Bounds}. */
   private final MethodHandle putBounds;
+  /** {@code MoveFocus}. */
   private final MethodHandle moveFocus;
+  /** {@code ICoreWebView2Controller::Close}. */
   private final MethodHandle close;
+  /** {@code get_CoreWebView2}. */
   private final MethodHandle getCoreWebView2;
+  /** {@code put_DefaultBackgroundColor}. */
   private final MethodHandle putDefaultBgColor;
 
   /**
@@ -115,6 +122,8 @@ final class ComController {
    *
    * <p>{@code color} is a packed {@code COREWEBVIEW2_COLOR} struct (A, R, G, B as bytes in
    * little-endian order). Pass {@code 0} for fully transparent ({@code A=0,R=0,G=0,B=0}).
+   *
+   * @param color the color as {@code 0xAARRGGBB}
    */
   void putDefaultBackgroundColor(int color) {
     try {

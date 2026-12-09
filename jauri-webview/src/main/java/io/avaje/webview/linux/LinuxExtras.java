@@ -23,8 +23,10 @@ import java.util.Map;
  */
 final class LinuxExtras {
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
+  /** Symbol lookup of the native library {@code lookup}. */
   private static final SymbolLookup LOOKUP =
       SymbolLookup.libraryLookup("libwebkitgtk-6.0.so.4", Arena.global())
           .or(SymbolLookup.libraryLookup("libgobject-2.0.so.0", Arena.global()));
@@ -55,6 +57,7 @@ final class LinuxExtras {
   /** One network session per data folder, shared by every view using that folder. */
   private static final Map<Path, MemorySegment> sessions = new HashMap<>();
 
+  /** Not instantiable. */
   private LinuxExtras() {}
 
   /**
@@ -102,6 +105,7 @@ final class LinuxExtras {
     }
   }
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String symbol, FunctionDescriptor descriptor) {
     return LINKER.downcallHandle(
         LOOKUP

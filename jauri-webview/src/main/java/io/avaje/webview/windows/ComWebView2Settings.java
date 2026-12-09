@@ -14,14 +14,19 @@ final class ComWebView2Settings implements AutoCloseable {
 
   private static final String IID_SETTINGS2 = "EE9A0F68-F46C-4E32-AC23-EF8CAC224D2A";
 
+  /** Win32 constant {@code VT_QUERY_INTERFACE}. */
   private static final int VT_QUERY_INTERFACE = 0;
+  /** Win32 constant {@code VT_RELEASE}. */
   private static final int VT_RELEASE = 2;
 
   /** {@code ICoreWebView2Settings2::put_UserAgent}, after the 21 slots it inherits. */
   private static final int VT_PUT_USER_AGENT = 22;
 
+  /** The COM interface pointer. */
   private final MemorySegment ptr;
+  /** Downcall handle: {@code putIsStatusBarEnabled}. */
   private final MethodHandle putIsStatusBarEnabled;
+  /** Downcall handle: {@code putAreDevToolsEnabled}. */
   private final MethodHandle putAreDevToolsEnabled;
 
   /**
@@ -113,6 +118,7 @@ final class ComWebView2Settings implements AutoCloseable {
     }
   }
 
+  /** Releases the COM reference; the wrapper is unusable afterwards. */
   private static void release(MemorySegment comObject) throws Throwable {
     final var release =
         Win32.resolve(comObject, VT_RELEASE, FunctionDescriptor.of(JAVA_INT, ADDRESS));

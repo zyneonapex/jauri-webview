@@ -21,8 +21,10 @@ import java.nio.file.Path;
 
 final class MacOSHelper {
 
+  /** Not instantiable. */
   private MacOSHelper() {}
 
+  /** Whether the JVM runs on the OS main thread ({@code -XstartOnFirstThread}). */
   static boolean startedOnFirstThread() {
     if (System.getProperty("org.graalvm.nativeimage.imagecode") != null) {
       return true;
@@ -42,6 +44,7 @@ final class MacOSHelper {
     }
   }
 
+  /** Switches the window between the dark and the light appearance. */
   static void setWindowAppearance(MemorySegment nsWindow, boolean shouldBeDark) {
     try (var a = Arena.ofConfined()) {
       final var cls = ObjC.getClass(a, "NSAppearance");
@@ -51,18 +54,21 @@ final class MacOSHelper {
     }
   }
 
+  /** Toggles fullscreen. */
   static void fullscreen(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       sendVoid1(nsWindow, sel(a, "toggleFullScreen:"), MemorySegment.NULL);
     }
   }
 
+  /** Zooms the window. */
   static void maximize(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       sendVoid1(nsWindow, sel(a, "zoom:"), MemorySegment.NULL);
     }
   }
 
+  /** Restores a zoomed window. */
   static void unmaximize(MemorySegment nsWindow) {
     if (isMaximized(nsWindow)) {
       try (var a = Arena.ofConfined()) {
@@ -71,18 +77,21 @@ final class MacOSHelper {
     }
   }
 
+  /** Whether the window is zoomed. */
   static boolean isMaximized(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       return ((MemorySegment) send0(nsWindow, sel(a, "isZoomed"))).address() != 0;
     }
   }
 
+  /** Miniaturizes the window. */
   static void minimize(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       sendVoid1(nsWindow, sel(a, "miniaturize:"), MemorySegment.NULL);
     }
   }
 
+  /** Restores a miniaturized window. */
   static void unminimize(MemorySegment nsWindow) {
     if (isMinimized(nsWindow)) {
       try (var a = Arena.ofConfined()) {
@@ -91,18 +100,21 @@ final class MacOSHelper {
     }
   }
 
+  /** Hides the window. */
   static void hide(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       sendVoid1(nsWindow, sel(a, "orderOut:"), MemorySegment.NULL);
     }
   }
 
+  /** Shows the window. */
   static void show(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       sendVoid1(nsWindow, sel(a, "makeKeyAndOrderFront:"), MemorySegment.NULL);
     }
   }
 
+  /** Whether the window is hidden. */
   static boolean isHidden(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       return ((MemorySegment) send0(nsWindow, sel(a, "isVisible"))).address() == 0;
@@ -126,6 +138,8 @@ final class MacOSHelper {
    * {@code -[NSWindow addChildWindow:ordered:]} attaches {@code childWindow} to {@code
    * parentWindow} so the window manager keeps it stacked above the parent and moves it together.
    * {@code ordered = NSWindowAbove (1)}.
+   *
+   * @param parentWindow the native parent window, or NULL
    */
   static void addChildWindow(MemorySegment parentWindow, MemorySegment childWindow) {
     try (var a = Arena.ofConfined()) {
@@ -146,6 +160,8 @@ final class MacOSHelper {
 
   /**
    * {@code -[NSWindow removeChildWindow:]} detaches a window added via {@link #addChildWindow}.
+   *
+   * @param parentWindow the native parent window, or NULL
    */
   static void removeChildWindow(MemorySegment parentWindow, MemorySegment childWindow) {
     try (var a = Arena.ofConfined()) {
@@ -156,6 +172,8 @@ final class MacOSHelper {
   /**
    * {@code -[NSWindow setAlphaValue:]} sets window opacity between 0.0 and 1.0. Used to dip and
    * restore a child window's opacity to "flash" it when the user clicks its disabled parent.
+   *
+   * @param window the {@code NSWindow}
    */
   static void setAlphaValue(MemorySegment window, double alpha) {
     try (var a = Arena.ofConfined()) {
@@ -174,6 +192,8 @@ final class MacOSHelper {
    * {@code -[NSWindow center]} centers {@code window} on the screen it mostly occupies. Without
    * this, {@code initWithContentRect:} leaves the window at its raw origin, which is the
    * bottom-left corner of the main screen in Cocoa's coordinate system.
+   *
+   * @param window the {@code NSWindow}
    */
   static void center(MemorySegment window) {
     try (var a = Arena.ofConfined()) {
@@ -184,6 +204,8 @@ final class MacOSHelper {
   /**
    * Centers {@code nsWindow} relative to {@code parentWindow} by reading both frames and computing
    * the origin that places the child at the center of the parent.
+   *
+   * @param parentWindow the native parent window, or NULL
    */
   static void centerOnParent(MemorySegment nsWindow, MemorySegment parentWindow) {
     try (var a = Arena.ofConfined()) {
@@ -228,6 +250,8 @@ final class MacOSHelper {
   /**
    * Adds {@code guardView} as the frontmost subview of {@code window}'s content view, so it
    * intercepts every click before the real content underneath sees it.
+   *
+   * @param window the {@code NSWindow}
    */
   static void attachClickGuard(MemorySegment window, MemorySegment guardView) {
     try (var a = Arena.ofConfined()) {
@@ -275,7 +299,11 @@ final class MacOSHelper {
     }
   }
 
-  /** Shows a JavaScript {@code alert()} as a modal {@code NSAlert} with one OK button. */
+  /**
+   * Shows a JavaScript {@code alert()} as a modal {@code NSAlert} with one OK button.
+   *
+   * @param message the {@code WKScriptMessage}
+   */
   static void runAlert(MemorySegment message) {
     try (var a = Arena.ofConfined()) {
       ObjC.sendLong0(newAlert(a, message, false), sel(a, "runModal"));
@@ -286,6 +314,7 @@ final class MacOSHelper {
    * Shows a JavaScript {@code confirm()} as a modal {@code NSAlert}.
    *
    * @return {@code true} when the user pressed OK
+   * @param message the {@code WKScriptMessage}
    */
   static boolean runConfirm(MemorySegment message) {
     try (var a = Arena.ofConfined()) {
@@ -298,6 +327,7 @@ final class MacOSHelper {
    * Shows a JavaScript {@code prompt()} as a modal {@code NSAlert} with a text field.
    *
    * @return the entered {@code NSString*}, or {@code NULL} on cancel
+   * @param message the {@code WKScriptMessage}
    */
   static MemorySegment runPrompt(MemorySegment message, MemorySegment defaultText) {
     try (var a = Arena.ofConfined()) {
@@ -326,7 +356,12 @@ final class MacOSHelper {
     }
   }
 
-  /** Builds an autoreleased {@code NSAlert} showing {@code message} with OK, plus Cancel. */
+  /**
+   * Builds an autoreleased {@code NSAlert} showing {@code message} with OK, plus Cancel.
+   *
+   * @param a the arena that owns the native allocations
+   * @param message the {@code WKScriptMessage}
+   */
   private static MemorySegment newAlert(Arena a, MemorySegment message, boolean cancel) {
     final var alert = send0(send0(ObjC.getClass(a, "NSAlert"), sel(a, "alloc")), sel(a, "init"));
     sendVoid0(alert, sel(a, "autorelease"));
@@ -364,6 +399,7 @@ final class MacOSHelper {
     }
   }
 
+  /** Whether the window is miniaturized. */
   static boolean isMinimized(MemorySegment nsWindow) {
     try (var a = Arena.ofConfined()) {
       return ObjC.sendBool0(nsWindow, sel(a, "isMiniaturized"));
@@ -424,6 +460,7 @@ final class MacOSHelper {
     }
   }
 
+  /** Sets the application icon. */
   static void setIcon(Path iconPath) {
     try (var a = Arena.ofConfined()) {
       final var app = send0(ObjC.getClass(a, "NSApplication"), sel(a, "sharedApplication"));
@@ -439,6 +476,7 @@ final class MacOSHelper {
     }
   }
 
+  /** Installs the application menu with the Edit items, so copy and paste work. */
   static void createMenus() {
     try (var a = Arena.ofConfined()) {
       final var NSMenu = ObjC.getClass(a, "NSMenu");
@@ -500,6 +538,12 @@ final class MacOSHelper {
     }
   }
 
+  /**
+   * Adds one item of the standard Edit menu.
+   *
+   * @param a the arena that owns the native allocations
+   * @param title the window title
+   */
   private static void addEditItem(
       Arena a,
       MemorySegment menu,

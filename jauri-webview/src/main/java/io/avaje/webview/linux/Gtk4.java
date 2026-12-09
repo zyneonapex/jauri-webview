@@ -53,6 +53,7 @@ final class Gtk4 {
   /** {@code GDK_TOPLEVEL_STATE_MINIMIZED}, bit 0 of {@code GdkToplevelState}. */
   static final int GDK_TOPLEVEL_STATE_MINIMIZED = 1;
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
   /** Symbol lookup rooted in {@code libgtk-4.so.1} */
@@ -447,6 +448,7 @@ final class Gtk4 {
   private static final MethodHandle GDK_TOPLEVEL_GET_STATE =
       downcall("gdk_toplevel_get_state", FunctionDescriptor.of(JAVA_INT, ADDRESS));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         LOOKUP
@@ -692,6 +694,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Hides a {@code GtkWindow} ({@code gtk_widget_set_visible(false)}).
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowHide(MemorySegment window) {
     try {
       GTK_WIDGET_HIDE.invokeExact(window);
@@ -700,6 +707,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Shows a {@code GtkWindow}.
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowShow(MemorySegment window) {
     try {
       GTK_WIDGET_SHOW.invokeExact(window);
@@ -708,6 +720,11 @@ final class Gtk4 {
     }
   }
 
+  /**
+   * Whether a {@code GtkWindow} is hidden.
+   *
+   * @param window the {@code NSWindow}
+   */
   static boolean gtkWindowIsHidden(MemorySegment window) {
     try {
       return (int) GTK_WIDGET_GET_VISIBLE.invokeExact(window) == 0;
@@ -898,7 +915,11 @@ final class Gtk4 {
     }
   }
 
-  /** Requests a close of {@code window} as the user's close button would. */
+  /**
+   * Requests a close of {@code window} as the user's close button would.
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowClose(MemorySegment window) {
     try {
       GTK_WINDOW_CLOSE.invokeExact(window);
@@ -907,7 +928,11 @@ final class Gtk4 {
     }
   }
 
-  /** Shows, un-minimizes and raises {@code window}. */
+  /**
+   * Shows, un-minimizes and raises {@code window}.
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowPresent(MemorySegment window) {
     try {
       GTK_WINDOW_PRESENT.invokeExact(window);
@@ -916,7 +941,11 @@ final class Gtk4 {
     }
   }
 
-  /** Asks the window manager to take {@code window} out of fullscreen. */
+  /**
+   * Asks the window manager to take {@code window} out of fullscreen.
+   *
+   * @param window the {@code NSWindow}
+   */
   static void gtkWindowUnfullscreen(MemorySegment window) {
     try {
       GTK_WINDOW_UNFULLSCREEN.invokeExact(window);
@@ -925,7 +954,11 @@ final class Gtk4 {
     }
   }
 
-  /** Returns {@code true} if {@code window} is fullscreen. */
+  /**
+   * Returns {@code true} if {@code window} is fullscreen.
+   *
+   * @param window the {@code NSWindow}
+   */
   static boolean gtkWindowIsFullscreen(MemorySegment window) {
     try {
       return (int) GTK_WINDOW_IS_FULLSCREEN.invokeExact(window) != 0;
@@ -943,7 +976,11 @@ final class Gtk4 {
     }
   }
 
-  /** Returns {@code true} if {@code window} has keyboard focus. */
+  /**
+   * Returns {@code true} if {@code window} has keyboard focus.
+   *
+   * @param window the {@code NSWindow}
+   */
   static boolean gtkWindowIsActive(MemorySegment window) {
     try {
       return (int) GTK_WINDOW_IS_ACTIVE.invokeExact(window) != 0;
@@ -989,6 +1026,8 @@ final class Gtk4 {
   /**
    * Returns the {@code GdkSurface*} behind {@code window}, or a zero-address segment before it is
    * realized.
+   *
+   * @param window the {@code NSWindow}
    */
   static MemorySegment gtkNativeGetSurface(MemorySegment window) {
     try {
@@ -1010,5 +1049,6 @@ final class Gtk4 {
     }
   }
 
+  /** Not instantiable. */
   private Gtk4() {}
 }

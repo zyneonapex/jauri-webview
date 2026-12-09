@@ -11,6 +11,7 @@ final class WebviewBuilder implements Builder {
 
   private String title;
   private boolean enableDeveloperTools;
+  /** Whether the JavaScript console is forwarded to the Java logger. */
   private boolean redirectConsole = false;
   private int width = 800;
   private int height = 600;
@@ -18,21 +19,30 @@ final class WebviewBuilder implements Builder {
   private String url;
   private String userAgent;
   private boolean contentProtection;
+  /** Whether the title bar is removed. */
   private boolean borderless;
+  /** Whether a borderless window keeps its native outline. */
   private boolean outline;
   private MemorySegment parent = MemorySegment.NULL;
+  /** Zooms the window. */
   private boolean maximize;
+  /** Toggles fullscreen. */
   private boolean fullscreen;
   private boolean resizable = true;
   private boolean maximizable = true;
+  /** Whether the parent follows the child while it is dragged. */
   private boolean moveParentWithChild;
+  /** Whether the window background is see-through. */
   private boolean transparent;
   private boolean showOnFirstLoad = true;
   private int minWidth, minHeight, maxWidth, maxHeight = -1;
+  /** The custom scheme served by {@link #assetHandler}, or {@code null} without app scheme. */
   private String assetScheme;
   private java.nio.file.Path dataDirectory;
+  /** Serves requests of {@link #assetScheme}, or {@code null}. */
   private WebviewAssetHandler assetHandler;
 
+  /** Not instantiable by users, use the builder. */
   WebviewBuilder() {}
 
   @Override

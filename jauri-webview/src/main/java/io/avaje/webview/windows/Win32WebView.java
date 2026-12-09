@@ -36,12 +36,14 @@ import io.avaje.webview.WindowSize;
  */
 public final class Win32WebView extends WebviewBase {
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
   private static final String EDGE_RELEASE_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
   private static final String EDGE_UPDATE_KEY =
       "SOFTWARE\\Microsoft\\EdgeUpdate\\ClientState\\" + EDGE_RELEASE_GUID;
 
+  /** Downcall handle: create env fn. */
   private static final MethodHandle CREATE_ENV_FN;
   private static final boolean USE_LOADER_DLL;
 
@@ -115,9 +117,11 @@ public final class Win32WebView extends WebviewBase {
     return null;
   }
 
+  /** JavaScript function the init script uses to post a message to the web message handler. */
   private static final String POST_FN =
       "function(message){return window.chrome.webview.postMessage(message);}";
 
+  /** Set when GTK destroyed the window. */
   private volatile boolean windowDestroyed;
 
   /** The thread that built this window. Win32 delivers its messages only to that thread. */
@@ -146,6 +150,7 @@ public final class Win32WebView extends WebviewBase {
    */
   private volatile boolean webviewReady;
 
+  /** Set once {@link #close()} ran. */
   private volatile boolean closed;
   private boolean debugMode;
 
@@ -185,6 +190,9 @@ public final class Win32WebView extends WebviewBase {
   private volatile boolean ctrlPhase;
 
   // WndProc upcall stubs
+  /** Upcall stub for the native callback mainWndProcStub. */
+  /** Upcall stub for the native callback mainWndProcStub. */
+  /** Upcall stub for the native callback mainWndProcStub. */
   private MemorySegment mainWndProcStub, msgWndProcStub, widgetWndProcStub;
   private MemorySegment cachedQI, cachedAddRef, cachedRelease;
 
@@ -359,7 +367,11 @@ public final class Win32WebView extends WebviewBase {
         });
   }
 
-  /** {@code ICoreWebView2WebResourceRequestedEventHandler::Invoke} for the app scheme. */
+  /**
+   * {@code ICoreWebView2WebResourceRequestedEventHandler::Invoke} for the app scheme.
+   *
+   * @param self the Objective-C receiver
+   */
   @SuppressWarnings("unused")
   public int onWebResourceRequested(MemorySegment self, MemorySegment sender, MemorySegment args) {
     final var handler = assetHandler;
@@ -1017,6 +1029,8 @@ public final class Win32WebView extends WebviewBase {
    * Registers a Win32 window class with the given WndProc stub. The 80-byte {@code WNDCLASSEXW}
    * is filled by offset rather than through a named layout, since it is written once and never
    * read back.
+   *
+   * @param a the arena that owns the native allocations
    */
   private void registerClass(
       Arena a, MemorySegment hInstance, String cls, MemorySegment proc) {
@@ -1121,6 +1135,8 @@ public final class Win32WebView extends WebviewBase {
   /**
    * Called by WebView2 for both CreateCoreWebView2EnvironmentCompletedHandler::Invoke and
    * CreateCoreWebView2ControllerCompletedHandler::Invoke, split apart on {@link #ctrlPhase}.
+   *
+   * @param self the Objective-C receiver
    */
   @SuppressWarnings("unused")
   public int onCombinedInvoke(MemorySegment self, int hr, MemorySegment ptr) {
@@ -1274,6 +1290,8 @@ public final class Win32WebView extends WebviewBase {
   /**
    * Handles both NavigationStarting (main frame) and FrameNavigationStarting (iframes), which share
    * one event argument type. A blocked navigation is cancelled through {@code put_Cancel}.
+   *
+   * @param self the Objective-C receiver
    */
   @SuppressWarnings("unused")
   public int onNavigationStarting(MemorySegment self, MemorySegment sender, MemorySegment args) {
@@ -1315,6 +1333,8 @@ public final class Win32WebView extends WebviewBase {
   /**
    * Marks every new window request handled without supplying a window, which makes WebView2 skip
    * its own popup, then hands the URL to {@code onNewWindow}.
+   *
+   * @param self the Objective-C receiver
    */
   @SuppressWarnings("unused")
   public int onNewWindowRequested(MemorySegment self, MemorySegment sender, MemorySegment args) {
@@ -1346,7 +1366,11 @@ public final class Win32WebView extends WebviewBase {
     }
   }
 
-  /** Opens {@code uri} with its registered application through {@code ShellExecuteW}. */
+  /**
+   * Opens {@code uri} with its registered application through {@code ShellExecuteW}.
+   *
+   * @param uri a {@code file:} URI or a resource URI
+   */
   public static void openExternal(String uri) {
     Win32.shellOpen(uri);
   }
@@ -1638,6 +1662,7 @@ public final class Win32WebView extends WebviewBase {
     return obj;
   }
 
+  /** Upcall stub for the native callback qiStub. */
   private MemorySegment qiStub() {
     if (cachedQI == null) {
       try {
@@ -1662,6 +1687,7 @@ public final class Win32WebView extends WebviewBase {
     return cachedQI;
   }
 
+  /** Upcall stub for the native callback addRefStub. */
   private MemorySegment addRefStub() {
     if (cachedAddRef == null) {
       try {
@@ -1682,6 +1708,7 @@ public final class Win32WebView extends WebviewBase {
     return cachedAddRef;
   }
 
+  /** Upcall stub for the native callback releaseStub. */
   private MemorySegment releaseStub() {
     if (cachedRelease == null) {
       try {
@@ -1706,6 +1733,8 @@ public final class Win32WebView extends WebviewBase {
    * {@code IUnknown::QueryInterface}, returning the object itself whatever is asked for. WebView2
    * only ever queries interfaces this handler is meant to implement. Lifetime comes from {@link
    * #arenaStubs}, not from COM reference counting.
+   *
+   * @param self the Objective-C receiver
    */
   @SuppressWarnings("unused")
   private static int comQI(MemorySegment self, MemorySegment iid, MemorySegment ppv) {
@@ -1715,13 +1744,21 @@ public final class Win32WebView extends WebviewBase {
     return 0; // S_OK
   }
 
-  /** {@code IUnknown::AddRef}. No count kept, {@link #arenaStubs} owns the lifetime. */
+  /**
+   * {@code IUnknown::AddRef}. No count kept, {@link #arenaStubs} owns the lifetime.
+   *
+   * @param self the Objective-C receiver
+   */
   @SuppressWarnings("unused")
   private static long comAddRef(MemorySegment self) {
     return 1;
   }
 
-  /** {@code IUnknown::Release}. No count kept, {@link #arenaStubs} owns the lifetime. */
+  /**
+   * {@code IUnknown::Release}. No count kept, {@link #arenaStubs} owns the lifetime.
+   *
+   * @param self the Objective-C receiver
+   */
   @SuppressWarnings("unused")
   private static long comRelease(MemorySegment self) {
     return 1;

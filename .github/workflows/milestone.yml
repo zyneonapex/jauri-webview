@@ -42,8 +42,9 @@ jobs:
             --jq ".[] | select(.title == \"$TITLE\") | .number")
           
           if [[ -z "$MILESTONE_NUMBER" ]]; then
-            echo "❌ Milestone '$TITLE' not found"
-            exit 1
+            # Not every release has a milestone, so this is no reason to fail the run.
+            echo "::notice::No milestone named '$TITLE', nothing to close"
+            exit 0
           fi
           
           echo "Found milestone #$MILESTONE_NUMBER with title '$TITLE'"

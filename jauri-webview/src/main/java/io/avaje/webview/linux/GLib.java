@@ -48,6 +48,7 @@ final class GLib {
    */
   static final FunctionDescriptor GSOURCE_FUNC_DESC = FunctionDescriptor.of(JAVA_INT, ADDRESS);
 
+  /** The native linker that creates the downcall handles and upcall stubs. */
   private static final Linker LINKER = Linker.nativeLinker();
 
   /** Lookup for {@code libglib-2.0.so.0} */
@@ -195,6 +196,7 @@ final class GLib {
           FunctionDescriptor.of(
               JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
 
+  /** Looks up a native symbol and binds it to a downcall handle. */
   private static MethodHandle downcall(String sym, FunctionDescriptor desc) {
     return LINKER.downcallHandle(
         LOOKUP
@@ -383,5 +385,6 @@ final class GLib {
     }
   }
 
+  /** Not instantiable. */
   private GLib() {}
 }

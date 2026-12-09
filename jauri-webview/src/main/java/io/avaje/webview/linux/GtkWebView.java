@@ -34,32 +34,45 @@ import io.avaje.webview.WindowSize;
  */
 public final class GtkWebView extends WebviewBase {
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
   // JS bridge: window.webkit.messageHandlers.__webview__.postMessage(json)
+  /** Name of the script message handler the page posts its calls to. */
   private static final String HANDLER_NAME = "__webview__";
+  /** JavaScript function the init script uses to post a message to {@link #HANDLER_NAME}. */
   private static final String POST_FN =
       "function(message){return window.webkit.messageHandlers.__webview__.postMessage(message);}";
 
   // Owns the GTK main loop, and the only thread allowed to touch GTK.
+  /** The thread that runs the GTK main loop; all GTK calls must happen on it. */
   private static volatile Thread gtkThread;
+  /** Whether GTK was initialised by the first window. */
   private static volatile boolean gtkInitDone = false;
+  /** Number of open windows; the application loop ends when it reaches zero. */
   private static final AtomicInteger openWindows = new AtomicInteger(0);
   // Arenas the GTK thread closes after an event-loop iteration. A window on another thread can't
   // close its own arena: windowClosedLatch is counted down from inside drainDispatchQueue, so the
   // GTK thread is still running in that arena when the latch unblocks. Once gMainContextIteration
   // returns, every dispatch callback is done and the stubs are idle.
+  /** Arenas of closed windows, freed after the main loop ran once more so no callback uses a freed stub. */
   private static final ConcurrentLinkedQueue<Arena> pendingArenaClose =
       new ConcurrentLinkedQueue<>();
 
-  private volatile MemorySegment window; // GtkWindow*
-  private volatile MemorySegment webView; // WebKitWebView*
-  private volatile MemorySegment ucManager; // WebKitUserContentManager*
+  /** The native {@code GtkWindow*}. */
+  private volatile MemorySegment window;
+  /** The native {@code WebKitWebView*}. */
+  private volatile MemorySegment webView;
+  /** The native {@code WebKitUserContentManager*}. */
+  private volatile MemorySegment ucManager;
 
   // Set once the first page load has put the WebKitWebView into the window.
   private boolean contentAttached = false;
+  /** Set once {@link #close()} ran. */
   private volatile boolean closed = false;
+  /** Set when GTK destroyed the window. */
   private volatile boolean windowDestroyed = false;
+  /** Released when the window is gone, so {@link #close()} can wait for it. */
   private final CountDownLatch windowClosedLatch = new CountDownLatch(1);
 
   /**
@@ -97,20 +110,45 @@ public final class GtkWebView extends WebviewBase {
   private final Arena callbackArena = Arena.ofShared();
 
   // C function pointers (upcall stubs) wired to GLib/GTK signals
-  private MemorySegment destroyStub; // "destroy" signal on GtkWindow
-  private MemorySegment msgStub; // "script-message-received" signal on WebKitUserContentManager
-  private MemorySegment loadChangedStub; // "load-changed" signal on WebKitWebView
-  private MemorySegment decidePolicyStub; // "decide-policy" signal on WebKitWebView
-  private MemorySegment createStub; // "create" signal on WebKitWebView
-  private MemorySegment closeRequestStub; // "close-request" signal on GtkWindow
-  private MemorySegment activeStub; // "notify::is-active" signal on GtkWindow
-  private MemorySegment realizeStub; // "realize" signal on GtkWindow
-  private MemorySegment layoutStub; // "layout" signal on the window's GdkSurface
+  /** Upcall stub for the native callback destroyStub. */
+  private MemorySegment destroyStub;
+  /** Upcall stub for the native callback msgStub. */
+  private MemorySegment msgStub;
+  /** Upcall stub for the native callback loadChangedStub. */
+  private MemorySegment loadChangedStub;
+  /** Upcall stub for the native callback decidePolicyStub. */
+  private MemorySegment decidePolicyStub;
+  /** Upcall stub for the native callback createStub. */
+  private MemorySegment createStub;
+  /** Upcall stub for the native callback closeRequestStub. */
+  private MemorySegment closeRequestStub;
+  /** Upcall stub for the native callback activeStub. */
+  private MemorySegment activeStub;
+  /** Upcall stub for the native callback realizeStub. */
+  private MemorySegment realizeStub;
+  /** Upcall stub for the native callback layoutStub. */
+  private MemorySegment layoutStub;
 
+  /** Constant {@code initialWidth}. */
   private final int initialWidth;
   private final Path dataDirectory; // null for WebKit's default network session
+  /** Constant {@code initialHeight}. */
   private final int initialHeight;
 
+  /**
+   * Creates the GTK window and the web view; has to run on the thread that will call {@code run()}.
+   *
+   * @param debug whether developer tools are enabled
+   * @param redirectConsole whether the JavaScript console is forwarded to the Java logger
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
+   * @param borderless whether the title bar is removed
+   * @param outline whether a borderless window keeps its native border and shadow
+   * @param transparent whether the window background is see-through
+   * @param parentWindow the native parent window, or NULL
+   * @param moveParentWithChild whether the parent follows when the child is dragged
+   * @param dataDirectory the browser data folder, or {@code null}
+   */
   public GtkWebView(
       boolean debug,
       boolean redirectConsole,
@@ -192,6 +230,7 @@ public final class GtkWebView extends WebviewBase {
     }
   }
 
+  /** Closes the window on the GTK thread. */
   private void doGtkClose() {
     if (!windowDestroyed && window != null && window.address() != 0L) {
       final var surface = Gtk4.gtkNativeGetSurface(window);
@@ -574,6 +613,9 @@ public final class GtkWebView extends WebviewBase {
    * "layout" signal on the window's surface. The surface size includes the shadow, so the window's
    * allocation is read instead, from an idle callback that runs once GTK has allocated the widgets
    * for the new size.
+   *
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
    */
   @SuppressWarnings("unused")
   public void onSurfaceLayout(MemorySegment surface, int width, int height, MemorySegment data) {
@@ -599,6 +641,8 @@ public final class GtkWebView extends WebviewBase {
   /**
    * Shows the window the first time {@code WEBKIT_LOAD_FINISHED} fires so it only appears once
    * content is ready.
+   *
+   * @param wv the {@code WKWebView}
    */
   @SuppressWarnings("unused")
   public void onLoadChanged(MemorySegment wv, int loadEvent, MemorySegment data) {
@@ -613,6 +657,7 @@ public final class GtkWebView extends WebviewBase {
    * {@code onNewWindow} plumbing in {@code WebviewBase}, and leaves response decisions to WebKit.
    *
    * @return 1 when this handler made the decision, 0 to let WebKit decide
+   * @param wv the {@code WKWebView}
    */
   @SuppressWarnings("unused")
   public int onDecidePolicy(
@@ -639,6 +684,7 @@ public final class GtkWebView extends WebviewBase {
    * listeners and never opens the popup.
    *
    * @return always {@code NULL}, so WebKit opens nothing
+   * @param wv the {@code WKWebView}
    */
   @SuppressWarnings("unused")
   public MemorySegment onCreate(MemorySegment wv, MemorySegment action, MemorySegment data) {
@@ -685,6 +731,7 @@ public final class GtkWebView extends WebviewBase {
     }
   }
 
+  /** Initialises GTK once and starts the thread that owns the main loop. */
   private static void initGtk() {
     if (gtkInitDone) {
       return;
@@ -808,6 +855,11 @@ public final class GtkWebView extends WebviewBase {
     }
   }
 
+  /**
+   * Creates the native window and web view and wires the callbacks.
+   *
+   * @param debug whether developer tools are enabled
+   */
   private void initWindowAndWebView(boolean debug) {
     window = Gtk4.gtkWindowNew();
     if (borderless) {
@@ -871,6 +923,9 @@ public final class GtkWebView extends WebviewBase {
   /**
    * Puts the web view into the window once the first page has loaded or failed, and shows the
    * window unless {@link #hideWindow()} asked otherwise.
+   *
+   * @param width the initial width in pixels
+   * @param height the initial height in pixels
    */
   private void attachContent(int width, int height) {
     if (contentAttached) {

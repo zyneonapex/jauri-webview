@@ -9,6 +9,7 @@ import io.avaje.webview.Webview;
 /** GTK4-specific window operations helper for {@link GtkWebView}. */
 final class LinuxHelper {
 
+  /** Not instantiable. */
   private LinuxHelper() {}
 
   /** Requests the window manager to make the window fullscreen. */

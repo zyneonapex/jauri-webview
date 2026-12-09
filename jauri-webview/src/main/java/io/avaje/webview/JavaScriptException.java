@@ -6,6 +6,7 @@ package io.avaje.webview;
  */
 public final class JavaScriptException extends RuntimeException {
 
+  /** Constant {@code serialVersionUID}. */
   private static final long serialVersionUID = 1L;
 
   /**

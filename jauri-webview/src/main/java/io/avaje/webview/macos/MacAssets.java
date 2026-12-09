@@ -45,8 +45,10 @@ import io.avaje.webview.WebviewAssetRequest;
  */
 final class MacAssets {
 
+  /** The logger of the library. */
   private static final System.Logger log = System.getLogger("io.avaje.webview");
 
+  /** Symbol lookup of the native library {@code objc_lib}. */
   private static final SymbolLookup OBJC_LIB =
       SymbolLookup.libraryLookup("libobjc.A.dylib", Arena.global());
 
@@ -83,6 +85,7 @@ final class MacAssets {
   /** The synthesized {@code WKURLSchemeHandler} class, created on first use. */
   private static MemorySegment handlerClass;
 
+  /** Not instantiable. */
   private MacAssets() {}
 
   /**
@@ -116,6 +119,11 @@ final class MacAssets {
     }
   }
 
+  /**
+   * Registers the Objective-C class that implements the scheme handler.
+   *
+   * @param a the arena that owns the native allocations
+   */
   private static MemorySegment handlerClass(Arena a) throws Throwable {
     if (handlerClass != null) {
       return handlerClass;
@@ -158,7 +166,12 @@ final class MacAssets {
     return cls;
   }
 
-  /** {@code webView:startURLSchemeTask:}, answers the request at once. */
+  /**
+   * {@code webView:startURLSchemeTask:}, answers the request at once.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   */
   @SuppressWarnings("unused")
   private static void onStart(
       MemorySegment self, MemorySegment cmd, MemorySegment webView, MemorySegment task) {
@@ -191,11 +204,22 @@ final class MacAssets {
     }
   }
 
-  /** {@code webView:stopURLSchemeTask:}; nothing to cancel, every task finishes in onStart. */
+  /**
+   * {@code webView:stopURLSchemeTask:}; nothing to cancel, every task finishes in onStart.
+   *
+   * @param self the Objective-C receiver
+   * @param cmd the selector being invoked
+   */
   @SuppressWarnings("unused")
   private static void onStop(
       MemorySegment self, MemorySegment cmd, MemorySegment webView, MemorySegment task) {}
 
+  /**
+   * Writes the response of one request.
+   *
+   * @param a the arena that owns the native allocations
+   * @param url the address to load
+   */
   private static void respond(Arena a, MemorySegment task, MemorySegment url, WebviewAsset asset)
       throws Throwable {
     final var fields = send0(ObjC.getClass(a, "NSMutableDictionary"), sel(a, "dictionary"));

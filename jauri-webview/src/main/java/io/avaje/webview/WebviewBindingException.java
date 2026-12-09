@@ -10,6 +10,7 @@ package io.avaje.webview;
  */
 public class WebviewBindingException extends RuntimeException {
 
+  /** Constant {@code serialVersionUID}. */
   private static final long serialVersionUID = 1L;
 
   private final String json;
