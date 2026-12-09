@@ -6,6 +6,7 @@ import io.avaje.webview.Webview.Builder;
 import io.avaje.webview.linux.GtkWebView;
 import io.avaje.webview.macos.CocoaWebView;
 import io.avaje.webview.windows.Win32WebView;
+import org.jspecify.annotations.NonNull;
 
 final class WebviewBuilder implements Builder {
 
@@ -21,6 +22,11 @@ final class WebviewBuilder implements Builder {
   private boolean contentProtection;
   /** Whether the title bar is removed. */
   private boolean borderless;
+  private boolean followSystemTheme;
+  private boolean titleBarOverlay;
+  private String rememberId;
+  private TitleBar titleBar = TitleBar.SYSTEM;
+  private CornerStyle cornerStyle = CornerStyle.DEFAULT;
   /** Whether a borderless window keeps its native outline. */
   private boolean outline;
   private MemorySegment parent = MemorySegment.NULL;
@@ -107,6 +113,43 @@ final class WebviewBuilder implements Builder {
   @Override
   public WebviewBuilder contentProtection(boolean contentProtection) {
     this.contentProtection = contentProtection;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder titleBar(@NonNull TitleBar titleBar) {
+    this.titleBar = java.util.Objects.requireNonNull(titleBar, "titleBar");
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder titleBarOverlay(boolean overlay) {
+    this.titleBarOverlay = overlay;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder cornerStyle(@NonNull CornerStyle cornerStyle) {
+    this.cornerStyle = java.util.Objects.requireNonNull(cornerStyle, "cornerStyle");
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder rememberWindow(boolean remember) {
+    this.rememberId = remember ? "main" : null;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder rememberWindow(@NonNull String id) {
+    java.util.Objects.requireNonNull(id, "id");
+    this.rememberId = id;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder followSystemTheme(boolean follow) {
+    this.followSystemTheme = follow;
     return this;
   }
 
@@ -226,6 +269,17 @@ final class WebviewBuilder implements Builder {
       // Recorded before the first load is queued, so that load never reveals the window.
       view.hideWindow();
     }
+    view.followSystemTheme = followSystemTheme;
+    view.titleBarOverlay = titleBarOverlay;
+    if (titleBarOverlay) {
+      view.setTitleBarOverlay(true);
+    }
+    if (!TitleBar.SYSTEM.equals(titleBar)) {
+      view.setTitleBar(titleBar);
+    }
+    if (cornerStyle != CornerStyle.DEFAULT) {
+      view.setCornerStyle(cornerStyle);
+    }
     if (backdrop != Backdrop.NONE) {
       view.setBackdrop(backdrop, backdropFallbacks);
     }
@@ -245,9 +299,10 @@ final class WebviewBuilder implements Builder {
     } else {
       view.navigate("about:blank");
     }
+    final var restored = rememberId != null && view.restoreWindowState(rememberId, dataDirectory, resizable);
     if (fullscreen) {
       view.fullscreen();
-    } else if (maximize) {
+    } else if (maximize && !restored) {
       view.maximizeWindow();
     }
     if (!resizable) {
@@ -262,6 +317,9 @@ final class WebviewBuilder implements Builder {
       if (maxWidth > 0) {
         view.setMaxSize(maxWidth, maxHeight);
       }
+    }
+    if (rememberId != null) {
+      view.rememberWindowOnClose(rememberId, dataDirectory);
     }
     return view;
   }

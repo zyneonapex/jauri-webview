@@ -56,27 +56,59 @@ public abstract sealed class WebviewBase implements Webview
       })();
       """;
 
-  /** Script that makes elements with {@code -webkit-app-region: drag} move the window. */
+  /**
+   * Script that turns marked elements into a title bar: they move the window, a double click
+   * toggles maximize, and {@code window.jauri.window} gives the page the window buttons.
+   *
+   * <p>A region is marked the way Electron ({@code -webkit-app-region: drag}), Tauri ({@code
+   * data-tauri-drag-region}) or this library ({@code data-webview-drag}) does it; {@code no-drag}
+   * or {@code data-webview-no-drag} cuts a hole into it, for the buttons of a title bar.
+   */
   private static final String APP_REGION_DRAG_JS =
       """
       (function() {
         'use strict';
-        document.addEventListener('mousedown', function(e) {
-          if (e.button !== 0) {
-            return;
-          }
-          var el = e.target;
+        function marked(el, name) {
+          return el.hasAttribute(name) && el.getAttribute(name) !== 'false';
+        }
+        function region(target) {
+          var el = target;
           while (el instanceof HTMLElement) {
             var r = window.getComputedStyle(el).getPropertyValue('-webkit-app-region');
-            if (r === 'no-drag') {
-              return;
+            if (r === 'no-drag' || marked(el, 'data-webview-no-drag')) {
+              return null;
             }
-            if (r === 'drag') {
-              e.preventDefault();
-              __avaje_wv_drag__();
-              return;
+            if (r === 'drag' || marked(el, 'data-webview-drag') || marked(el, 'data-tauri-drag-region')) {
+              return el;
             }
             el = el.parentElement;
+          }
+          return null;
+        }
+        function call(action) {
+          return window.__avaje_wv_window__(action);
+        }
+        window.jauri = window.jauri || {};
+        window.jauri.window = {
+          minimize: function() { return call('minimize'); },
+          maximize: function() { return call('maximize'); },
+          unmaximize: function() { return call('unmaximize'); },
+          toggleMaximize: function() { return call('toggleMaximize'); },
+          isMaximized: function() { return call('isMaximized'); },
+          close: function() { return call('close'); },
+          startDrag: function() { return call('startDrag'); }
+        };
+        document.addEventListener('mousedown', function(e) {
+          if (e.button !== 0 || e.detail > 1 || !region(e.target)) {
+            return;
+          }
+          e.preventDefault();
+          __avaje_wv_drag__();
+        });
+        document.addEventListener('dblclick', function(e) {
+          if (e.button === 0 && region(e.target)) {
+            e.preventDefault();
+            call('toggleMaximize');
           }
         });
       })();
@@ -197,6 +229,11 @@ public abstract sealed class WebviewBase implements Webview
   private final List<BooleanSupplier> closeRequestedListeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<WindowSize>> resizeListeners = new CopyOnWriteArrayList<>();
   private final List<Consumer<Boolean>> focusListeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<Boolean>> themeListeners = new CopyOnWriteArrayList<>();
+  /** The system theme as the page last reported it, {@code null} before the first report. */
+  private Boolean systemDark;
+  /** Whether the window follows the system theme, set by the builder. */
+  protected volatile boolean followSystemTheme;
   private final List<Consumer<String>> pageLoadedListeners = new CopyOnWriteArrayList<>();
   private final List<Predicate<String>> navigationChecks = new CopyOnWriteArrayList<>();
   private final List<Consumer<String>> newWindowListeners = new CopyOnWriteArrayList<>();
@@ -227,9 +264,67 @@ public abstract sealed class WebviewBase implements Webview
     if (redirectConsole) {
       redirectConsole();
     }
-    if (borderless && this instanceof Win32WebView) {
+    setupSystemTheme();
+    if (borderless) {
       setupAppRegionDrag();
     }
+  }
+
+  /**
+   * Script that tells Java the system theme. {@code prefers-color-scheme} follows the operating
+   * system in all three web views, so one script serves every platform.
+   */
+  private static final String SYSTEM_THEME_JS =
+      """
+      (function() {
+        'use strict';
+        if (!window.matchMedia) {
+          return;
+        }
+        var query = window.matchMedia('(prefers-color-scheme: dark)');
+        function report() {
+          var dark = query.matches;
+          var root = document.documentElement;
+          if (root) {
+            root.setAttribute('data-system-theme', dark ? 'dark' : 'light');
+          }
+          window.__avaje_wv_theme__(dark);
+        }
+        function start() {
+          report();
+          if (query.addEventListener) {
+            query.addEventListener('change', report);
+          } else if (query.addListener) {
+            query.addListener(report);
+          }
+        }
+        if (document.documentElement) {
+          start();
+        } else {
+          document.addEventListener('DOMContentLoaded', start);
+        }
+      })();
+      """;
+
+  private void setupSystemTheme() {
+    bind(
+        "__avaje_wv_theme__",
+        json -> {
+          final var dark = json.contains("true");
+          dispatchImpl(
+              () -> {
+                if (systemDark != null && systemDark == dark) {
+                  return;
+                }
+                systemDark = dark;
+                if (followSystemTheme) {
+                  setDarkAppearance(dark);
+                }
+                deliver(themeListeners, dark);
+              });
+          return "null";
+        });
+    addUserScriptInternal(SYSTEM_THEME_JS);
   }
 
   private void setupAppRegionDrag() {
@@ -239,7 +334,32 @@ public abstract sealed class WebviewBase implements Webview
           startWindowDragImpl();
           return "null";
         });
+    bind("__avaje_wv_window__", this::windowAction);
     addUserScriptInternal(APP_REGION_DRAG_JS);
+  }
+
+  /** Runs a window button of {@code window.jauri.window}; the argument arrives as {@code ["name"]}. */
+  private String windowAction(String json) {
+    final var action = json.replaceAll("[\\[\\]\"\\s]", "");
+    switch (action) {
+      case "minimize" -> minimizeWindow();
+      case "maximize" -> maximizeWindow();
+      case "unmaximize" -> unmaximizeWindow();
+      case "toggleMaximize" -> {
+        if (isMaximized()) {
+          unmaximizeWindow();
+        } else {
+          maximizeWindow();
+        }
+      }
+      case "isMaximized" -> {
+        return Boolean.toString(isMaximized());
+      }
+      case "close" -> close();
+      case "startDrag" -> startWindowDragImpl();
+      default -> throw new IllegalArgumentException("Unknown window action: " + action);
+    }
+    return "null";
   }
 
   /**
@@ -654,6 +774,287 @@ public abstract sealed class WebviewBase implements Webview
     focusListeners.add(listener);
   }
 
+  // Remembering the window: size, maximized state and position between runs.
+  private Path windowStateFile;
+  /** Size and position the window had the last time it was neither maximized nor minimized. */
+  private int[] normalBounds; // width, height, x, y; x and y are Integer.MIN_VALUE when unknown
+
+  /**
+   * The position of the window on the screen in pixels, on the UI thread.
+   *
+   * @return {@code {x, y}}, or {@code null} when the platform does not let apps ask
+   */
+  protected int @Nullable [] getPositionImpl() {
+    return null;
+  }
+
+  /**
+   * Moves the window, on the UI thread. Does nothing where the platform does not let apps place
+   * windows.
+   *
+   * @param x the left edge in pixels
+   * @param y the top edge in pixels
+   */
+  protected void setPositionImpl(int x, int y) {}
+
+  /**
+   * The area of all screens together in pixels, on the UI thread.
+   *
+   * @return {@code {x, y, width, height}}, or {@code null} when unknown
+   */
+  protected int @Nullable [] getScreenAreaImpl() {
+    return null;
+  }
+
+  private static Path stateFile(String id, @Nullable Path directory) {
+    final var dir =
+        directory != null
+            ? directory.resolve(".jauri-webview")
+            : Path.of(System.getProperty("user.home", "."), ".jauri-webview");
+    return dir.resolve("window-" + id.replaceAll("[^A-Za-z0-9._-]", "_") + ".properties");
+  }
+
+  /**
+   * Applies the state saved by an earlier run, if there is one.
+   *
+   * @return {@code true} if a state was found and is applied
+   */
+  final boolean restoreWindowState(String id, @Nullable Path directory, boolean resizable) {
+    final var file = stateFile(id, directory);
+    final var props = new Properties();
+    try (var in = Files.newInputStream(file)) {
+      props.load(in);
+    } catch (final IOException | RuntimeException e) {
+      return false;
+    }
+    try {
+      final var width = Integer.parseInt(props.getProperty("width", "0"));
+      final var height = Integer.parseInt(props.getProperty("height", "0"));
+      final var maximized = Boolean.parseBoolean(props.getProperty("maximized", "false"));
+      final var x = Integer.parseInt(props.getProperty("x", String.valueOf(Integer.MIN_VALUE)));
+      final var y = Integer.parseInt(props.getProperty("y", String.valueOf(Integer.MIN_VALUE)));
+      dispatchImpl(
+          () -> {
+            if (resizable && width >= 200 && height >= 100) {
+              setSizeImpl(width, height);
+            }
+            final var screen = getScreenAreaImpl();
+            // Place it only if enough of it is on a screen, a monitor may be gone since then
+            if (screen != null
+                && x != Integer.MIN_VALUE
+                && y != Integer.MIN_VALUE
+                && x + 100 < screen[0] + screen[2]
+                && x + Math.max(width, 200) > screen[0] + 100
+                && y + 50 < screen[1] + screen[3]
+                && y >= screen[1] - 20) {
+              setPositionImpl(x, y);
+            }
+            if (maximized && resizable) {
+              maximizeWindow();
+            }
+          });
+      return true;
+    } catch (final NumberFormatException e) {
+      log.log(WARNING, "Ignoring the damaged window state {0}", file);
+      return false;
+    }
+  }
+
+  /** Writes the window state when the window closes. */
+  final void rememberWindowOnClose(String id, @Nullable Path directory) {
+    windowStateFile = stateFile(id, directory);
+    resizeListeners.add(this::sampleNormalBounds);
+  }
+
+  private void sampleNormalBounds() {
+    sampleNormalBounds(null);
+  }
+
+  /** Notes the bounds, unless the window is maximized, minimized or full screen. */
+  private void sampleNormalBounds(@Nullable WindowSize reported) {
+    try {
+      if (isMaximized() || isMinimized() || isFullscreen()) {
+        return;
+      }
+      final var size = reported != null ? reported : getSizeImpl();
+      final var pos = getPositionImpl();
+      normalBounds =
+          new int[] {
+            size.width(),
+            size.height(),
+            pos != null ? pos[0] : Integer.MIN_VALUE,
+            pos != null ? pos[1] : Integer.MIN_VALUE
+          };
+    } catch (final RuntimeException e) {
+      log.log(DEBUG, "Could not read the window bounds", e);
+    }
+  }
+
+  /**
+   * Saves the window state if the builder asked for it. Platform views call it first thing when
+   * the window closes, on the UI thread while the window still exists.
+   */
+  protected final void saveWindowState() {
+    final var file = windowStateFile;
+    if (file == null) {
+      return;
+    }
+    windowStateFile = null;
+    try {
+      final var maximized = isMaximized();
+      if (normalBounds == null) {
+        sampleNormalBounds(); // never resized: what the window has now
+      } else if (!maximized && !isMinimized() && !isFullscreen()) {
+        // The size came with the resize events; only the position can have moved without one.
+        final var pos = getPositionImpl();
+        if (pos != null) {
+          normalBounds[2] = pos[0];
+          normalBounds[3] = pos[1];
+        }
+      }
+      final var props = new Properties();
+      props.setProperty("maximized", Boolean.toString(maximized));
+      final var bounds = normalBounds;
+      if (bounds != null) {
+        props.setProperty("width", Integer.toString(bounds[0]));
+        props.setProperty("height", Integer.toString(bounds[1]));
+        if (bounds[2] != Integer.MIN_VALUE) {
+          props.setProperty("x", Integer.toString(bounds[2]));
+          props.setProperty("y", Integer.toString(bounds[3]));
+        }
+      }
+      Files.createDirectories(file.getParent());
+      try (var out = Files.newOutputStream(file)) {
+        props.store(out, "Window state of Jauri Webview");
+      }
+    } catch (final IOException | RuntimeException e) {
+      log.log(WARNING, "Could not save the window state to " + file, e);
+    }
+  }
+
+  /** What a file dialog asks the user for. */
+  protected enum DialogMode {
+    /** One existing file. */
+    OPEN,
+    /** Several existing files. */
+    OPEN_MANY,
+    /** A path to write to. */
+    SAVE,
+    /** An existing folder. */
+    FOLDER
+  }
+
+  /**
+   * Shows a file dialog, on the UI thread, and reports the choice when the user is done. The
+   * default has no dialog and reports a cancel.
+   *
+   * @param mode what to ask for
+   * @param title the title, or {@code null}
+   * @param suggestedName the file name to start with for {@link DialogMode#SAVE}, or {@code null}
+   * @param filters the file types, may be empty
+   * @param done called once with the chosen paths, empty for a cancel; may be called later, from
+   *     the UI thread
+   */
+  protected void showFileDialogImpl(
+      DialogMode mode,
+      @Nullable String title,
+      @Nullable String suggestedName,
+      List<FileFilter> filters,
+      Consumer<List<Path>> done) {
+    log.log(WARNING, "File dialogs are not available on this platform");
+    done.accept(List.of());
+  }
+
+  private CompletableFuture<List<Path>> fileDialog(
+      DialogMode mode, @Nullable String title, @Nullable String name, FileFilter[] filters) {
+    final var result = new CompletableFuture<List<Path>>();
+    final var list = List.of(filters.clone());
+    dispatchImpl(
+        () -> {
+          try {
+            showFileDialogImpl(mode, title, name, list, result::complete);
+          } catch (final Throwable t) {
+            log.log(ERROR, "The file dialog failed", t);
+            result.complete(List.of());
+          }
+        });
+    return result;
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> openFile(@Nullable String title, @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.OPEN, title, null, filters).thenApply(l -> l.stream().findFirst());
+  }
+
+  @Override
+  public CompletableFuture<List<Path>> openFiles(@Nullable String title, @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.OPEN_MANY, title, null, filters);
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> saveFile(
+      @Nullable String title, @Nullable String suggestedName, @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.SAVE, title, suggestedName, filters)
+        .thenApply(l -> l.stream().findFirst());
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> pickFolder(@Nullable String title) {
+    return fileDialog(DialogMode.FOLDER, title, null, new FileFilter[0])
+        .thenApply(l -> l.stream().findFirst());
+  }
+
+  @Override
+  public void setTitleBar(@NonNull TitleBar titleBar) {
+    java.util.Objects.requireNonNull(titleBar, "titleBar");
+    dispatchImpl(() -> setTitleBarImpl(titleBar));
+  }
+
+  /** Whether a borderless window shows the buttons of the system, set by the builder. */
+  protected volatile boolean titleBarOverlay;
+
+  @Override
+  public void setTitleBarOverlay(boolean overlay) {
+    titleBarOverlay = overlay;
+    dispatchImpl(() -> setTitleBarOverlayImpl(overlay));
+  }
+
+  /**
+   * Shows or hides the buttons of the system over a borderless window, on the UI thread. Only the
+   * Windows view does something.
+   *
+   * @param overlay {@code true} to show them
+   */
+  protected void setTitleBarOverlayImpl(boolean overlay) {}
+
+  /** Called on the UI thread each time a page finished loading, before the listeners hear of it. */
+  protected void onPageLoadedImpl() {}
+
+  @Override
+  public void setCornerStyle(@NonNull CornerStyle cornerStyle) {
+    java.util.Objects.requireNonNull(cornerStyle, "cornerStyle");
+    dispatchImpl(() -> setCornerStyleImpl(cornerStyle));
+  }
+
+  /**
+   * Colors the title bar, on the UI thread. Only the Windows view does something.
+   *
+   * @param titleBar the colors, never {@code null}
+   */
+  protected void setTitleBarImpl(TitleBar titleBar) {}
+
+  /**
+   * Rounds or squares the corners, on the UI thread. Only the Windows view does something.
+   *
+   * @param cornerStyle the corners, never {@code null}
+   */
+  protected void setCornerStyleImpl(CornerStyle cornerStyle) {}
+
+  @Override
+  public void onThemeChanged(@NonNull Consumer<Boolean> listener) {
+    themeListeners.add(listener);
+  }
+
   @Override
   public void onPageLoaded(@NonNull Consumer<String> listener) {
     pageLoadedListeners.add(listener);
@@ -769,6 +1170,7 @@ public abstract sealed class WebviewBase implements Webview
    * @param url the address to load
    */
   protected final void firePageLoaded(String url) {
+    onPageLoadedImpl();
     // Safety net: the document-start script can miss a page, this one reaches the loaded page.
     if (shownBackdrop != Backdrop.NONE) {
       evalImpl(backdropScript(shownBackdrop));

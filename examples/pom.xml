@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.zyneonstudios.apex</groupId>
         <artifactId>jauri-webview-parent</artifactId>
-        <version>0.39</version>
+        <version>0.40</version>
     </parent>
 
     <groupId>io.avaje</groupId>
@@ -15,6 +15,7 @@
 
     <modules>
         <module>backdrop</module>
+        <module>window-lab</module>
         <module>hello-world</module>
         <module>htmx-jex-bootstrap</module>
         <module>test-window</module>

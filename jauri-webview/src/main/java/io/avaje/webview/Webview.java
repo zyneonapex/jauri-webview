@@ -73,6 +73,17 @@ public interface Webview extends Closeable, Runnable {
   }
 
   /**
+   * Tells whether {@link #setTitleBar(TitleBar)} and {@link #setCornerStyle(CornerStyle)} change
+   * anything on this system. That is the case on Windows 11, build 22000 and later.
+   *
+   * @return {@code true} if the colors and corners of the window can be set
+   */
+  static boolean isTitleBarStyleSupported() {
+    return Platform.current() == Platform.WINDOWS
+        && io.avaje.webview.windows.Win32WebView.titleBarStyleSupported();
+  }
+
+  /**
    * Returns the operating system family of this JVM, so apps do not have to parse {@code os.name}.
    * To ask what the system can do, such as drawing a material, use the matching query like {@link
    * #isBackdropSupported(Backdrop)} instead, because versions of one platform differ.
@@ -327,6 +338,30 @@ public interface Webview extends Closeable, Runnable {
   void setDarkAppearance(boolean shouldAppearDark);
 
   /**
+   * Colors the native title bar and the border of the window. On systems that cannot do it, see
+   * {@link #isTitleBarStyleSupported()}, nothing changes.
+   *
+   * @param titleBar the colors, {@link TitleBar#SYSTEM} to go back to those of the system
+   */
+  void setTitleBar(@NonNull TitleBar titleBar);
+
+  /**
+   * Sets how the corners of the window are drawn. On systems that cannot do it, see {@link
+   * #isTitleBarStyleSupported()}, nothing changes.
+   *
+   * @param cornerStyle the corners, {@link CornerStyle#DEFAULT} to go back to those of the system
+   */
+  void setCornerStyle(@NonNull CornerStyle cornerStyle);
+
+  /**
+   * Shows the buttons of the system, minimize, maximize and close, over a borderless window, the
+   * way Electron's {@code titleBarOverlay} does. See {@link Builder#titleBarOverlay(boolean)}.
+   *
+   * @param overlay {@code true} to show them, {@code false} to hide them
+   */
+  void setTitleBarOverlay(boolean overlay);
+
+  /**
    * Changes the system material behind the page, for example from {@link Backdrop#MICA} to {@link
    * Backdrop#ACRYLIC}, or removes it with {@link Backdrop#NONE}. The call is queued like the other
    * window calls and works from any thread.
@@ -515,6 +550,60 @@ public interface Webview extends Closeable, Runnable {
    * @param listener receives {@code true} on focus and {@code false} on blur
    */
   void onFocusChanged(@NonNull Consumer<Boolean> listener);
+
+  /**
+   * Adds a listener that's called with the theme of the operating system, as soon as the page has
+   * told it and every time the user switches between light and dark.
+   *
+   * <p>The page reports it, so the first call comes with the first page load. It works the same on
+   * every platform. The page can use it, too: {@code <html>} carries {@code data-system-theme}
+   * with the value {@code light} or {@code dark}.
+   *
+   * @param listener receives {@code true} for a dark system theme and {@code false} for a light
+   *     one
+   * @see Builder#followSystemTheme(boolean)
+   */
+  void onThemeChanged(@NonNull Consumer<Boolean> listener);
+
+  /**
+   * Shows the file dialog of the system to pick one file to open. The window stays blocked for as
+   * long as the dialog is open on Windows and macOS, on Linux it works as a modal window.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param filters the file types to offer, none for all files
+   * @return the file, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> openFile(@Nullable String title, @NonNull FileFilter... filters);
+
+  /**
+   * Shows the file dialog of the system to pick several files to open.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param filters the file types to offer, none for all files
+   * @return the files, empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<List<Path>> openFiles(@Nullable String title, @NonNull FileFilter... filters);
+
+  /**
+   * Shows the file dialog of the system to pick where a file is saved. The user is asked before an
+   * existing file is replaced; nothing is written.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param suggestedName the file name to start with, or {@code null}
+   * @param filters the file types to offer, none for all files; the first one adds its ending if
+   *     the user types none
+   * @return the path, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> saveFile(
+      @Nullable String title, @Nullable String suggestedName, @NonNull FileFilter... filters);
+
+  /**
+   * Shows the file dialog of the system to pick a folder.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @return the folder, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> pickFolder(@Nullable String title);
 
   /**
    * Adds a listener that's called every time a page finishes loading, whether from {@link
@@ -761,6 +850,91 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder transparent(boolean transparent);
+
+    /**
+     * Lets the window follow the theme of the operating system: the title bar turns dark and light
+     * with it, through {@link Webview#setDarkAppearance(boolean)}. Defaults to {@code false}, the
+     * window then keeps what you set.
+     *
+     * <p>{@link Webview#onThemeChanged} reports the theme either way, so the app can decide for
+     * itself.
+     *
+     * @param follow {@code true} to follow the system theme
+     * @return this builder
+     */
+    Builder followSystemTheme(boolean follow);
+
+    /**
+     * Remembers size, maximized state and, where the system allows it, the position of the window
+     * between runs: it is saved when the window closes and restored when the next one opens.
+     * Defaults to {@code false}. Same as {@code rememberWindow("main")} when {@code true}.
+     *
+     * <p>Handy as a setting: {@code .rememberWindow(config.rememberWindow())}.
+     *
+     * @param remember {@code true} to remember the window
+     * @return this builder
+     * @see #rememberWindow(String)
+     */
+    Builder rememberWindow(boolean remember);
+
+    /**
+     * Remembers size, maximized state and, where the system allows it, the position of the window
+     * under {@code id}, so an app with several windows keeps each one apart.
+     *
+     * <p>The state lives in {@code .jauri-webview/window-<id>.properties} in the {@linkplain
+     * #dataDirectory(java.nio.file.Path) data directory} or, without one, in the home directory of
+     * the user. A saved size that does not fit the screen any more is ignored, and a window with a
+     * fixed size keeps it.
+     *
+     * <p>The position is restored on Windows. Wayland does not let apps place windows, and on macOS
+     * it is not restored yet; size and maximized state work everywhere.
+     *
+     * @param id a name for this window, letters, digits, {@code - _ .}
+     * @return this builder
+     */
+    Builder rememberWindow(@NonNull String id);
+
+    /**
+     * Colors the native title bar and the border of the window, see {@link TitleBar}. Ignored
+     * where the system cannot do it.
+     *
+     * @param titleBar the colors
+     * @return this builder
+     */
+    Builder titleBar(@NonNull TitleBar titleBar);
+
+    /**
+     * Sets how the corners of the window are drawn, see {@link CornerStyle}. Ignored where the
+     * system cannot do it.
+     *
+     * @param cornerStyle the corners
+     * @return this builder
+     */
+    Builder cornerStyle(@NonNull CornerStyle cornerStyle);
+
+    /**
+     * Shows the buttons of the system, minimize, maximize and close, over the top right corner of a
+     * {@linkplain #borderless(boolean) borderless} window, where your own title bar has room for
+     * them. Defaults to {@code false}: a borderless window has no buttons of the system, you
+     * draw them yourself or use {@code window.jauri.window}.
+     *
+     * <p>The buttons are the real ones: they look like those of every other window, change with the
+     * theme, and the maximize button shows the snap layouts of Windows 11. The page does not get
+     * the area under them, so keep it free. Two CSS variables on {@code <html>} tell how much
+     * room that is, in CSS pixels: {@code --webview-controls-width} and {@code
+     * --webview-controls-height}.
+     *
+     * <pre>{@code
+     * header { padding-right: var(--webview-controls-width, 0px); }
+     * }</pre>
+     *
+     * <p>This is a Windows feature and ignored elsewhere. It looks best together with a
+     * {@linkplain #backdrop(Backdrop, Backdrop...) backdrop}.
+     *
+     * @param overlay {@code true} to show the buttons of the system
+     * @return this builder
+     */
+    Builder titleBarOverlay(boolean overlay);
 
     /**
      * Shows a system material behind the page, like Mica on Windows 11 or vibrancy on macOS.

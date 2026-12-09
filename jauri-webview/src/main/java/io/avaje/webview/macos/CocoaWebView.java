@@ -317,6 +317,7 @@ public final class CocoaWebView extends WebviewBase {
     MacAssets.unregister(schemeHandler);
     dispatchImpl(
         () -> {
+          saveWindowState();
           try (var a = Arena.ofConfined()) {
             sendVoid1(nsWindow, sel(a, "orderOut:"), MemorySegment.NULL);
             sendVoid0(nsWindow, sel(a, "close"));
@@ -784,6 +785,24 @@ public final class CocoaWebView extends WebviewBase {
                 ValueLayout.ADDRESS,
                 ValueLayout.ADDRESS))
         .invokeExact(wkWebView, sel(a, "setValue:forKey:"), number, nsString(a, "drawsBackground"));
+  }
+
+  @Override
+  protected void showFileDialogImpl(
+      DialogMode mode,
+      @org.jspecify.annotations.Nullable String title,
+      @org.jspecify.annotations.Nullable String suggestedName,
+      java.util.List<io.avaje.webview.FileFilter> filters,
+      java.util.function.Consumer<java.util.List<java.nio.file.Path>> done) {
+    // The panel is modal and returns when the user is done.
+    done.accept(
+        MacOSHelper.runFileDialog(
+            mode == DialogMode.FOLDER,
+            mode == DialogMode.SAVE,
+            mode == DialogMode.OPEN_MANY,
+            title,
+            suggestedName,
+            filters));
   }
 
   @Override

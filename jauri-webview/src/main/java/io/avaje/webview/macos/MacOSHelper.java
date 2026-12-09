@@ -300,6 +300,69 @@ final class MacOSHelper {
   }
 
   /**
+   * Shows an {@code NSOpenPanel} or {@code NSSavePanel} for {@link
+   * io.avaje.webview.Webview#openFile} and its siblings. Modal, returns when the user is done.
+   *
+   * @param folder {@code true} to pick a folder
+   * @param save {@code true} for a save panel
+   * @param many {@code true} to allow several files
+   * @param title the message above the list, or {@code null}
+   * @param suggestedName the file name to start with, or {@code null}
+   * @param filters the file types, may be empty
+   * @return the chosen paths, empty on cancel
+   */
+  static java.util.List<java.nio.file.Path> runFileDialog(
+      boolean folder,
+      boolean save,
+      boolean many,
+      String title,
+      String suggestedName,
+      java.util.List<io.avaje.webview.FileFilter> filters) {
+    try (var a = Arena.ofConfined()) {
+      final var panel =
+          send0(ObjC.getClass(a, save ? "NSSavePanel" : "NSOpenPanel"), sel(a, save ? "savePanel" : "openPanel"));
+      if (!save) {
+        ObjC.sendVoidBool(panel, sel(a, "setCanChooseFiles:"), !folder);
+        ObjC.sendVoidBool(panel, sel(a, "setCanChooseDirectories:"), folder);
+        ObjC.sendVoidBool(panel, sel(a, "setAllowsMultipleSelection:"), many);
+      } else {
+        ObjC.sendVoidBool(panel, sel(a, "setCanCreateDirectories:"), true);
+      }
+      if (title != null) {
+        sendVoid1(panel, sel(a, "setMessage:"), nsString(a, title));
+      }
+      if (save && suggestedName != null) {
+        sendVoid1(panel, sel(a, "setNameFieldStringValue:"), nsString(a, suggestedName));
+      }
+      final var extensions = filters.stream().flatMap(f -> f.extensions().stream()).toList();
+      if (!extensions.isEmpty() && !folder) {
+        final var array = send0(ObjC.getClass(a, "NSMutableArray"), sel(a, "array"));
+        for (final var ext : extensions) {
+          send1(array, sel(a, "addObject:"), nsString(a, ext));
+        }
+        sendVoid1(panel, sel(a, "setAllowedFileTypes:"), array);
+      }
+      if (ObjC.sendLong0(panel, sel(a, "runModal")) != NS_MODAL_RESPONSE_OK) {
+        return java.util.List.of();
+      }
+      if (save) {
+        final var url = send0(panel, sel(a, "URL"));
+        return url.address() == 0
+            ? java.util.List.of()
+            : java.util.List.of(java.nio.file.Path.of(fromNSString(a, send0(url, sel(a, "path")))));
+      }
+      final var urls = send0(panel, sel(a, "URLs"));
+      // The paths of all URLs in one string, joined by the unit separator
+      final var names = send1(urls, sel(a, "valueForKey:"), nsString(a, "path"));
+      final var joined = send1(names, sel(a, "componentsJoinedByString:"), nsString(a, "\u001f"));
+      final var text = fromNSString(a, joined);
+      return text.isEmpty()
+          ? java.util.List.of()
+          : java.util.Arrays.stream(text.split("\u001f")).map(java.nio.file.Path::of).toList();
+    }
+  }
+
+  /**
    * Shows a JavaScript {@code alert()} as a modal {@code NSAlert} with one OK button.
    *
    * @param message the {@code WKScriptMessage}

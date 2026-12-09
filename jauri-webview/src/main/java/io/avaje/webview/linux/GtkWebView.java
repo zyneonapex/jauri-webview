@@ -131,10 +131,10 @@ public final class GtkWebView extends WebviewBase {
   private MemorySegment layoutStub;
 
   /** Constant {@code initialWidth}. */
-  private final int initialWidth;
+  private int initialWidth;
   private final Path dataDirectory; // null for WebKit's default network session
   /** Constant {@code initialHeight}. */
-  private final int initialHeight;
+  private int initialHeight;
 
   /**
    * Creates the GTK window and the web view; has to run on the thread that will call {@code run()}.
@@ -233,6 +233,7 @@ public final class GtkWebView extends WebviewBase {
 
   /** Closes the window on the GTK thread. */
   private void doGtkClose() {
+    saveWindowState();
     if (!windowDestroyed && window != null && window.address() != 0L) {
       final var surface = Gtk4.gtkNativeGetSurface(window);
       if (surface.address() != 0L) {
@@ -337,7 +338,31 @@ public final class GtkWebView extends WebviewBase {
     }
     // A non-resizable window ignores the default size, so flip it back first.
     Gtk4.gtkWindowSetResizable(window, true);
+    // The content is attached after the first load with the initial size, keep what was asked.
+    initialWidth = width;
+    initialHeight = height;
     Gtk4.gtkWindowSetDefaultSize(window, width, height);
+  }
+
+  @Override
+  protected void showFileDialogImpl(
+      DialogMode mode,
+      @org.jspecify.annotations.Nullable String title,
+      @org.jspecify.annotations.Nullable String suggestedName,
+      java.util.List<io.avaje.webview.FileFilter> filters,
+      java.util.function.Consumer<java.util.List<java.nio.file.Path>> done) {
+    LinuxFileDialog.show(
+        window,
+        switch (mode) {
+          case OPEN -> LinuxFileDialog.Kind.OPEN;
+          case OPEN_MANY -> LinuxFileDialog.Kind.OPEN_MANY;
+          case SAVE -> LinuxFileDialog.Kind.SAVE;
+          case FOLDER -> LinuxFileDialog.Kind.FOLDER;
+        },
+        title,
+        suggestedName,
+        filters,
+        done);
   }
 
   @Override

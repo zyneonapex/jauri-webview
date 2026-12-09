@@ -37,7 +37,7 @@ try (Webview webview = Webview.builder().title("Hello").html("<h1>Hello World</h
 - **[JavaDoc](https://zyneonapex.github.io/jauri-webview/)**: the complete API, built on every `mvn package` / `mvn deploy`
   into the [`docs/`](docs) folder and served by GitHub Pages.
 - **This README**: guides with examples for every feature.
-- **[`examples/`](examples)**: small runnable apps (hello world, borderless and transparent windows, the "Backdrop Lab" for Mica and macOS vibrancy, child windows, two way
+- **[`examples/`](examples)**: small runnable apps (hello world, borderless and transparent windows, the "Backdrop Lab" for Mica and macOS vibrancy, the "Window Lab" for title bar colors, themes, file dialogs and remembered windows, child windows, two way
   communication, a Vue todo app, an htmx app).
 - **[NEX App](https://github.com/nerotvlive/nex-app)**: a real application on Jauri Webview, with all backend calls on one
   `bindAsync` bridge and the frontend served from the app scheme, without any HTTP server.
@@ -181,6 +181,40 @@ Webview webview = Webview.builder()
 - **macOS**: uses a transparent, hidden title bar so the window shadow/border are retained.
 - **Linux**: the outline flag has no effect.
 
+### Custom Title Bar (drag regions and window buttons)
+
+A borderless window brings its own title bar. Mark it the way Electron or Tauri do, whichever you know:
+
+```html
+<header data-webview-drag>              <!-- or data-tauri-drag-region, or style="-webkit-app-region: drag" -->
+  <span>My app</span>
+  <button data-webview-no-drag onclick="jauri.window.minimize()">_</button>
+  <button data-webview-no-drag onclick="jauri.window.toggleMaximize()">[]</button>
+  <button data-webview-no-drag onclick="jauri.window.close()">x</button>
+</header>
+```
+
+Dragging the marked area moves the window, a double click toggles maximize. `data-webview-no-drag` (or `-webkit-app-region:
+no-drag`) cuts a hole into it for the buttons. `window.jauri.window` has `minimize`, `maximize`, `unmaximize`,
+`toggleMaximize`, `isMaximized` (returns a promise), `close` and `startDrag`. It exists in borderless windows.
+
+Prefer the real buttons of the system? On Windows a borderless window can show them over the top right corner, like
+Electron's `titleBarOverlay`. They look like every other window, follow the theme, and the maximize button shows the snap
+layouts of Windows 11. Off by default; a borderless window has no system buttons unless you ask for them:
+
+```java
+Webview webview = Webview.builder()
+    .borderless(true)
+    .backdrop(Backdrop.AUTO)
+    .titleBarOverlay(true)
+    .build();
+```
+
+```css
+header { padding-right: var(--webview-controls-width, 0px); } /* keep the corner free */
+```
+
+
 ### Transparent Windows
 
 ```java
@@ -269,6 +303,33 @@ html:not([data-backdrop]) body { background: Canvas; }       /* no material: an 
 `NONE` and `AUTO` work everywhere. See the [`backdrop` example](examples/backdrop), the "Backdrop Lab", for a window
 that shows every material and which of them your system draws.
 
+### Title Bar Colors and Corners
+
+On Windows 11 the native title bar can match your app. Everywhere else these calls do nothing, so you can leave them in:
+
+```java
+Webview webview = Webview.builder()
+    .titleBar(TitleBar.of(0x1E1E2E, 0xCDD6F4).withBorder(0x313244)) // background, text, border as 0xRRGGBB
+    .cornerStyle(CornerStyle.ROUND_SMALL)                            // DEFAULT, SQUARE, ROUND, ROUND_SMALL
+    .build();
+
+webview.setTitleBar(TitleBar.SYSTEM);               // back to the colors of the system
+if (Webview.isTitleBarStyleSupported()) { /* Windows 11 */ }
+```
+
+### System Theme
+
+`onThemeChanged` tells your app when the user switches between light and dark, the same way on every platform. `<html>`
+gets `data-system-theme="light"` or `"dark"` for your CSS. Let the title bar follow along with one switch:
+
+```java
+Webview webview = Webview.builder()
+    .followSystemTheme(true) // the title bar turns dark and light with the system, off by default
+    .build();
+
+webview.onThemeChanged(dark -> System.out.println(dark ? "dark" : "light"));
+```
+
 ### Child Windows
 
 ```java
@@ -353,6 +414,36 @@ webview.onNavigate(url -> {
 });
 webview.onNewWindow(url -> System.out.println("page wanted a window for " + url));
 ```
+
+### Remember the Window
+
+Size, maximized state and, on Windows, the position come back the way the user left them:
+
+```java
+Webview webview = Webview.builder()
+    .rememberWindow("main")                    // or rememberWindow(settings.rememberWindow()) to switch it with a setting
+    .build();
+```
+
+The state is saved when the window closes, in `.jauri-webview/window-<id>.properties` in the data directory (or the home
+directory of the user). Use another id for each window of the app. A saved position that is no longer on a screen is
+ignored.
+
+### File Dialogs
+
+The dialogs of the system, as futures that complete when the user is done (empty means cancelled):
+
+```java
+webview.openFile("Pick a picture", FileFilter.of("Images", "png", "jpg"))
+    .thenAccept(file -> file.ifPresent(path -> System.out.println("open " + path)));
+
+webview.openFiles("Pick files");                                   // CompletableFuture<List<Path>>
+webview.saveFile("Save report", "report.txt", FileFilter.of("Text", "txt")); // nothing is written
+webview.pickFolder("Pick a folder");
+```
+
+Linux uses `GtkFileDialog` and needs GTK 4.10 or newer, Windows and macOS use the native dialogs (macOS: written, not
+yet verified on a Mac).
 
 ### User Agent, Page URL and Content Protection
 

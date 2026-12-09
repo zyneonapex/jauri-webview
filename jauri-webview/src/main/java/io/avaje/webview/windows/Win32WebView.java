@@ -164,8 +164,9 @@ public final class Win32WebView extends WebviewBase {
   private volatile boolean firstNavigationDone;
 
   /**
-   * The address Java asked for last, or {@code null} for HTML. WebView2's {@code get_Source} gives
-   * an empty string for {@code data:} pages, so this stands in for it.
+   * The address Java asked for last, or {@code null} for HTML. WebView2 can report a completed
+   * {@code about:blank} navigation of its own before the first page, which must not count as a page
+   * load.
    */
   private volatile String requestedUrl;
 
@@ -284,6 +285,7 @@ public final class Win32WebView extends WebviewBase {
   }
 
   private void doClose() {
+    saveWindowState();
     if (!windowDestroyed && hwnd != null && hwnd.address() != 0) {
       try {
         final var _ = (int) Win32.ShowWindow.invokeExact(hwnd, Win32.SW_HIDE);
@@ -440,6 +442,9 @@ public final class Win32WebView extends WebviewBase {
       log.log(ERROR, "Windows rejected the backdrop {0}", backdrop);
       return;
     }
+    currentBackdrop = backdrop;
+    // The frame the backdrop spreads over would show the buttons of the system. Decide on them.
+    applySystemButtons();
     if (controller != null) {
       controller.putDefaultBackgroundColor(
           backdrop != Backdrop.NONE || explicitTransparent ? 0 : 0xFFFFFFFF);
@@ -613,6 +618,189 @@ public final class Win32WebView extends WebviewBase {
     scriptIds.clear();
   }
 
+  /**
+   * Whether the system lets the colors and corners of a window be set, Windows 11 and later.
+   *
+   * @return {@code true} on Windows 11
+   */
+  public static boolean titleBarStyleSupported() {
+    return Win32.buildNumber() >= Win32.BUILD_WINDOWS_11;
+  }
+
+  @Override
+  protected void showFileDialogImpl(
+      DialogMode mode,
+      @org.jspecify.annotations.Nullable String title,
+      @org.jspecify.annotations.Nullable String suggestedName,
+      List<io.avaje.webview.FileFilter> filters,
+      java.util.function.Consumer<List<java.nio.file.Path>> done) {
+    // The dialog is modal and returns when the user is done.
+    done.accept(
+        mode == DialogMode.FOLDER
+            ? WinFileDialog.folder(hwnd, title)
+            : WinFileDialog.files(
+                hwnd,
+                mode == DialogMode.SAVE,
+                mode == DialogMode.OPEN_MANY,
+                title,
+                suggestedName,
+                filters));
+  }
+
+  /** The material that is shown now, set once Windows took it. */
+  private Backdrop currentBackdrop = Backdrop.NONE;
+
+  /** The room of the buttons of the system in pixels, {@code null} while they are not shown. */
+  private int @org.jspecify.annotations.Nullable [] controlsSize;
+
+  @Override
+  protected void setTitleBarOverlayImpl(boolean overlay) {
+    applySystemButtons();
+  }
+
+  /**
+   * Shows or hides the buttons of the system on a borderless window. The Desktop Window Manager
+   * draws them as soon as the frame reaches into the window, which a backdrop does, whether the
+   * page has room for them or not. Without the system menu style it does not; with it, and with
+   * the area under the buttons taken out of the web view, they work like in any other window.
+   */
+  private void applySystemButtons() {
+    if (!borderless || closed || windowDestroyed || hwnd == null || hwnd.address() == 0) {
+      return;
+    }
+    try {
+      final var style = (int) Win32.GetWindowLong.invokeExact(hwnd, Win32.GWL_STYLE);
+      final var wanted =
+          titleBarOverlay ? style | Win32.WS_SYSMENU : style & ~Win32.WS_SYSMENU;
+      if (wanted != style) {
+        final var _ = (int) Win32.SetWindowLong.invokeExact(hwnd, Win32.GWL_STYLE, wanted);
+        final var _ =
+            (int)
+                Win32.SetWindowPos.invokeExact(
+                    hwnd,
+                    MemorySegment.NULL,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Win32.SWP_NOZORDER
+                        | Win32.SWP_NOACTIVATE
+                        | Win32.SWP_NOMOVE
+                        | Win32.SWP_NOSIZE
+                        | Win32.SWP_FRAMECHANGED);
+      }
+      if (titleBarOverlay && currentBackdrop == Backdrop.NONE) {
+        // The buttons are drawn on the frame, so it has to reach into the window
+        final var bounds = Win32.captionButtonBounds(hwnd);
+        Win32.extendFrameTop(hwnd, bounds != null ? bounds[3] + 1 : 48);
+      }
+      updateControlsRegion();
+    } catch (final Throwable t) {
+      log.log(ERROR, "Could not change the buttons of the window", t);
+    }
+  }
+
+  /**
+   * Takes the area of the buttons out of the web view, so the mouse reaches the window and the
+   * Desktop Window Manager there, and tells the page how much room it is.
+   */
+  private void updateControlsRegion() {
+    if (hwndWidget == null || hwndWidget.address() == 0) {
+      return;
+    }
+    try (var a = Arena.ofConfined()) {
+      final var bounds = borderless && titleBarOverlay ? Win32.captionButtonBounds(hwnd) : null;
+      if (bounds == null) {
+        final var _ = (int) Win32.SetWindowRgn.invokeExact(hwndWidget, MemorySegment.NULL, 1);
+        controlsSize = null;
+        publishControlsSize();
+        return;
+      }
+      final var window = a.allocate(Win32.RECT_LAYOUT);
+      final var widget = a.allocate(Win32.RECT_LAYOUT);
+      final var _ = (int) Win32.GetWindowRect.invokeExact(hwnd, window);
+      final var _ = (int) Win32.GetWindowRect.invokeExact(hwndWidget, widget);
+      // The bounds are relative to the window, the region to the web view
+      final var dx = widget.get(JAVA_INT, 0) - window.get(JAVA_INT, 0);
+      final var dy = widget.get(JAVA_INT, 4) - window.get(JAVA_INT, 4);
+      final var width = widget.get(JAVA_INT, 8) - widget.get(JAVA_INT, 0);
+      final var height = widget.get(JAVA_INT, 12) - widget.get(JAVA_INT, 4);
+      final var whole = (MemorySegment) Win32.CreateRectRgn.invokeExact(0, 0, width, height);
+      final var hole =
+          (MemorySegment)
+              Win32.CreateRectRgn.invokeExact(
+                  bounds[0] - dx, bounds[1] - dy, bounds[2] - dx, bounds[3] - dy);
+      final var _ = (int) Win32.CombineRgn.invokeExact(whole, whole, hole, 4 /* RGN_DIFF */);
+      final var _ = (int) Win32.DeleteObject.invokeExact(hole);
+      // The window owns the region from here on
+      final var _ = (int) Win32.SetWindowRgn.invokeExact(hwndWidget, whole, 1);
+      controlsSize = new int[] {bounds[2] - bounds[0], bounds[3] - bounds[1]};
+      publishControlsSize();
+    } catch (final Throwable t) {
+      log.log(ERROR, "Could not make room for the buttons of the window", t);
+    }
+  }
+
+  /** Puts the room of the buttons into CSS variables on {@code <html>}. */
+  private void publishControlsSize() {
+    if (closed || webView2 == null) {
+      return;
+    }
+    final var size = controlsSize;
+    final var js =
+        size == null
+            ? "(function(){var s=document.documentElement&&document.documentElement.style;"
+                + "if(s){s.removeProperty('--webview-controls-width');"
+                + "s.removeProperty('--webview-controls-height');}})()"
+            : "(function(){var s=document.documentElement&&document.documentElement.style;"
+                + "if(s){s.setProperty('--webview-controls-width','"
+                + toLogical(size[0])
+                + "px');s.setProperty('--webview-controls-height','"
+                + toLogical(size[1])
+                + "px');}})()";
+    evalImpl(js);
+  }
+
+  @Override
+  protected void onPageLoadedImpl() {
+    if (controlsSize != null) {
+      publishControlsSize();
+    }
+  }
+
+  /**
+   * Lets the Desktop Window Manager answer for its buttons.
+   *
+   * @return the answer, or {@code null} if the message is not for the buttons
+   */
+  private @org.jspecify.annotations.Nullable Long answerForButtons(
+      MemorySegment hWnd, int msg, long wParam, long lParam) {
+    try (var a = Arena.ofConfined()) {
+      final var result = a.allocate(JAVA_LONG);
+      final var handled = (int) Win32.DwmDefWindowProc.invokeExact(hWnd, msg, wParam, lParam, result);
+      return handled != 0 ? result.get(JAVA_LONG, 0) : null;
+    } catch (final Throwable t) {
+      return null;
+    }
+  }
+
+  @Override
+  protected void setTitleBarImpl(io.avaje.webview.TitleBar titleBar) {
+    Win32.applyTitleBar(hwnd, titleBar.caption(), titleBar.text(), titleBar.border());
+  }
+
+  @Override
+  protected void setCornerStyleImpl(io.avaje.webview.CornerStyle cornerStyle) {
+    Win32.applyCornerPreference(
+        hwnd,
+        switch (cornerStyle) {
+          case DEFAULT -> 0;
+          case SQUARE -> 1;
+          case ROUND -> 2;
+          case ROUND_SMALL -> 3;
+        });
+  }
+
   @Override
   public void setDarkAppearance(boolean dark) {
     dispatchImpl(() -> Win32.applyDarkMode(hwnd, dark));
@@ -720,6 +908,50 @@ public final class Win32WebView extends WebviewBase {
   }
 
   @Override
+  protected int @org.jspecify.annotations.Nullable [] getPositionImpl() {
+    try (var a = Arena.ofConfined()) {
+      final var rect = a.allocate(Win32.RECT_LAYOUT);
+      final var ok = (int) Win32.GetWindowRect.invokeExact(hwnd, rect);
+      return ok == 0 ? null : new int[] {rect.get(JAVA_INT, 0), rect.get(JAVA_INT, 4)};
+    } catch (final Throwable t) {
+      return null;
+    }
+  }
+
+  @Override
+  protected void setPositionImpl(int x, int y) {
+    try {
+      final var _ =
+          (int)
+              Win32.SetWindowPos.invokeExact(
+                  hwnd,
+                  MemorySegment.NULL,
+                  x,
+                  y,
+                  0,
+                  0,
+                  Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_NOSIZE);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  @Override
+  protected int @org.jspecify.annotations.Nullable [] getScreenAreaImpl() {
+    try {
+      // SM_XVIRTUALSCREEN 76, SM_YVIRTUALSCREEN 77, SM_CXVIRTUALSCREEN 78, SM_CYVIRTUALSCREEN 79
+      return new int[] {
+        (int) Win32.GetSystemMetrics.invokeExact(76),
+        (int) Win32.GetSystemMetrics.invokeExact(77),
+        (int) Win32.GetSystemMetrics.invokeExact(78),
+        (int) Win32.GetSystemMetrics.invokeExact(79)
+      };
+    } catch (final Throwable t) {
+      return null;
+    }
+  }
+
+  @Override
   protected WindowSize getSizeImpl() {
     try (var a = Arena.ofConfined()) {
       final var rect = Win32.getClientRect(hwnd, a);
@@ -817,6 +1049,18 @@ public final class Win32WebView extends WebviewBase {
    */
   @SuppressWarnings("unused")
   public long mainWndProc(MemorySegment hWnd, int msg, long wParam, long lParam) {
+    if (borderless
+        && titleBarOverlay
+        && (msg == Win32.WM_NCHITTEST
+            || msg == Win32.WM_NCMOUSEMOVE
+            || msg == Win32.WM_NCLBUTTONDOWN
+            || msg == Win32.WM_NCLBUTTONUP
+            || msg == Win32.WM_NCMOUSELEAVE)) {
+      final var answer = answerForButtons(hWnd, msg, wParam, lParam);
+      if (answer != null) {
+        return answer;
+      }
+    }
     switch (msg) {
       case Win32.WM_DESTROY -> {
         windowDestroyed = true;
@@ -1322,6 +1566,9 @@ public final class Win32WebView extends WebviewBase {
         }
       }
       final var source = currentUrl();
+      if ("about:blank".equals(source) && !"about:blank".equals(requestedUrl)) {
+        return 0; // the initial blank page of WebView2, not something the app loaded
+      }
       firePageLoaded(source);
     } catch (final Throwable t) {
       log.log(ERROR, "NavigationCompleted handler failed", t);
@@ -1660,6 +1907,9 @@ public final class Win32WebView extends WebviewBase {
       final var _ =
           (int) Win32.MoveWindow.invokeExact(hwndWidget, left, top, right - left, bottom - top, 1);
     } catch (final Throwable ignored) {
+    }
+    if (titleBarOverlay) {
+      updateControlsRegion();
     }
   }
 

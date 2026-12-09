@@ -13,6 +13,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
+import org.jspecify.annotations.Nullable;
 import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
@@ -604,6 +605,66 @@ final class Win32 {
           "DwmExtendFrameIntoClientArea",
           FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
 
+  /** {@code DwmGetWindowAttribute(hwnd, attribute, pvAttribute, cbAttribute) -> HRESULT} */
+  static final MethodHandle DwmGetWindowAttr =
+      downcall(
+          DWMAPI,
+          "DwmGetWindowAttribute",
+          FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+
+  /**
+   * {@code DwmDefWindowProc(hwnd, msg, wParam, lParam, plResult) -> BOOL}
+   *
+   * <p>Lets the Desktop Window Manager answer the messages for its caption buttons: hit testing,
+   * hover and click. Returns non-zero if it handled the message, with the answer in {@code
+   * plResult}.
+   */
+  static final MethodHandle DwmDefWindowProc =
+      downcall(
+          DWMAPI,
+          "DwmDefWindowProc",
+          FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS));
+
+  /** {@code DWMWA_CAPTION_BUTTON_BOUNDS}: the area of the caption buttons, relative to the window. */
+  static final int DWMWA_CAPTION_BUTTON_BOUNDS = 5;
+
+  /** Win32 constant {@code WS_SYSMENU}: the window has the system menu and the caption buttons. */
+  static final int WS_SYSMENU = 0x00080000;
+
+  /** Win32 constant {@code WM_NCHITTEST}. */
+  static final int WM_NCHITTEST = 0x0084;
+
+  /** Win32 constant {@code WM_NCMOUSEMOVE}. */
+  static final int WM_NCMOUSEMOVE = 0x00A0;
+
+  /** Win32 constant {@code WM_NCLBUTTONUP}. */
+  static final int WM_NCLBUTTONUP = 0x00A2;
+
+  /** Win32 constant {@code WM_NCMOUSELEAVE}. */
+  static final int WM_NCMOUSELEAVE = 0x02A2;
+
+  private static final SymbolLookup GDI32 = SymbolLookup.libraryLookup("gdi32", Arena.global());
+
+  /** {@code CreateRectRgn(left, top, right, bottom) -> HRGN} */
+  static final MethodHandle CreateRectRgn =
+      downcall(
+          GDI32,
+          "CreateRectRgn",
+          FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+
+  /** {@code CombineRgn(hrgnDest, hrgnSrc1, hrgnSrc2, mode) -> int}; mode {@code 4} is {@code RGN_DIFF}. */
+  static final MethodHandle CombineRgn =
+      downcall(
+          GDI32, "CombineRgn", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+
+  /** {@code DeleteObject(ho) -> BOOL} */
+  static final MethodHandle DeleteObject =
+      downcall(GDI32, "DeleteObject", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+
+  /** {@code SetWindowRgn(hWnd, hRgn, bRedraw) -> int}; the system owns the region afterwards. */
+  static final MethodHandle SetWindowRgn =
+      downcall(USER32, "SetWindowRgn", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+
   /**
    * {@code RtlGetVersion(lpVersionInformation) -> NTSTATUS}
    *
@@ -934,6 +995,84 @@ final class Win32 {
                     (int) JAVA_INT.byteSize());
       }
       final var _ = (int) InvalidateRect.invokeExact(hwnd, MemorySegment.NULL, 0);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  private static final int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+  private static final int DWMWA_BORDER_COLOR = 34;
+  private static final int DWMWA_CAPTION_COLOR = 35;
+  private static final int DWMWA_TEXT_COLOR = 36;
+  /** {@code DWMWA_COLOR_DEFAULT}: the color the system would pick. */
+  private static final int DWM_COLOR_DEFAULT = 0xFFFFFFFF;
+
+  /** Colors of the title bar and border, {@code null} for the colors of the system. */
+  static void applyTitleBar(
+      MemorySegment hwnd, @Nullable Integer caption, @Nullable Integer text, @Nullable Integer border) {
+    if (buildNumber() < BUILD_WINDOWS_11) {
+      return;
+    }
+    setDwmInt(hwnd, DWMWA_CAPTION_COLOR, colorRef(caption));
+    setDwmInt(hwnd, DWMWA_TEXT_COLOR, colorRef(text));
+    setDwmInt(hwnd, DWMWA_BORDER_COLOR, colorRef(border));
+  }
+
+  /** The corner preference of the window, {@code 0} default, {@code 1} square, {@code 2} round, {@code 3} small. */
+  static void applyCornerPreference(MemorySegment hwnd, int preference) {
+    if (buildNumber() >= BUILD_WINDOWS_11) {
+      setDwmInt(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, preference);
+    }
+  }
+
+  /** {@code 0xRRGGBB} as the {@code 0x00BBGGRR} that Windows takes. */
+  private static int colorRef(@Nullable Integer rgb) {
+    if (rgb == null) {
+      return DWM_COLOR_DEFAULT;
+    }
+    final var v = rgb;
+    return ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF);
+  }
+
+  private static void setDwmInt(MemorySegment hwnd, int attribute, int value) {
+    try (var a = Arena.ofConfined()) {
+      final var val = a.allocate(JAVA_INT);
+      val.set(JAVA_INT, 0, value);
+      final var _ =
+          (int) DwmSetWindowAttr.invokeExact(hwnd, attribute, val, (int) JAVA_INT.byteSize());
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /** Extends the frame, and with it the buttons of the system, {@code top} pixels into the window. */
+  static void extendFrameTop(MemorySegment hwnd, int top) {
+    try (var a = Arena.ofConfined()) {
+      // MARGINS{cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight}
+      final var margins = a.allocate(16);
+      margins.set(JAVA_INT, 8, top);
+      final var _ = (int) DwmExtendFrameIntoClientArea.invokeExact(hwnd, margins);
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * The area of the caption buttons in pixels, relative to the window.
+   *
+   * @return {@code {left, top, right, bottom}}, or {@code null} if the system does not tell
+   */
+  static int @Nullable [] captionButtonBounds(MemorySegment hwnd) {
+    try (var a = Arena.ofConfined()) {
+      final var rect = a.allocate(RECT_LAYOUT);
+      final var hr =
+          (int) DwmGetWindowAttr.invokeExact(hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, rect, 16);
+      if (hr != 0) {
+        return null;
+      }
+      return new int[] {
+        rect.get(JAVA_INT, 0), rect.get(JAVA_INT, 4), rect.get(JAVA_INT, 8), rect.get(JAVA_INT, 12)
+      };
     } catch (final Throwable t) {
       throw new RuntimeException(t);
     }
