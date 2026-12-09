@@ -11,7 +11,6 @@ by **Zyneon Apex**, a **Zyneon Studios** division
 [![JavaDoc](https://img.shields.io/badge/JavaDoc-white?style=for-the-badge)](https://zyneonapex.github.io/jauri-webview/)
 
 [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/zyneonapex/jauri-webview/blob/main/LICENSE)
-[![GitHub version](https://img.shields.io/github/v/tag/zyneonapex/jauri-webview?sort=semver&label=GitHub&color=blue)](https://github.com/zyneonapex/jauri-webview/tags)
 [![Maven version](https://maven.zyneonstudios.com/api/badge/latest/snapshots/com/zyneonstudios/apex/jauri-webview?name=Zyneon%20Maven&color=purple)](https://maven.zyneonstudios.com/#/snapshots/com/zyneonstudios/apex/jauri-webview)
 
 - - -
