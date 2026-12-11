@@ -14,6 +14,13 @@ final class ComWebView2Settings implements AutoCloseable {
 
   private static final String IID_SETTINGS2 = "EE9A0F68-F46C-4E32-AC23-EF8CAC224D2A";
 
+  private static final String IID_SETTINGS3 = "FDB5AB74-AF33-4854-84F0-0A631DEB5EBA";
+
+  /** {@code ICoreWebView2Settings::put_IsZoomControlEnabled}. */
+  private static final int VT_PUT_IS_ZOOM_CONTROL_ENABLED = 18;
+  /** {@code ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled}. */
+  private static final int VT_PUT_ACCELERATOR_KEYS_ENABLED = 24;
+
   /** Win32 constant {@code VT_QUERY_INTERFACE}. */
   private static final int VT_QUERY_INTERFACE = 0;
   /** Win32 constant {@code VT_RELEASE}. */
@@ -101,6 +108,42 @@ final class ComWebView2Settings implements AutoCloseable {
         check(hr, "put_UserAgent");
       } finally {
         release(settings2);
+      }
+    } catch (final IllegalStateException e) {
+      throw e;
+    } catch (final Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Calls {@code put_IsZoomControlEnabled} and, through {@code QueryInterface}, {@code
+   * ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled}.
+   *
+   * @param enabled {@code false} to turn the zoom control and the accelerator keys off
+   */
+  void putBrowserShortcutsEnabled(boolean enabled) {
+    try (var a = Arena.ofConfined()) {
+      final var zoom =
+          Win32.resolve(ptr, VT_PUT_IS_ZOOM_CONTROL_ENABLED, FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+      check((int) zoom.invokeExact(ptr, enabled ? 1 : 0), "put_IsZoomControlEnabled");
+      final var pSettings3 = a.allocate(ADDRESS);
+      final var queryInterface =
+          Win32.resolve(
+              ptr, VT_QUERY_INTERFACE, FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+      final var found =
+          (int) queryInterface.invokeExact(ptr, Win32.guid(a, IID_SETTINGS3), pSettings3);
+      check(found, "QueryInterface(ICoreWebView2Settings3)");
+      final var settings3 = pSettings3.get(ADDRESS, 0);
+      try {
+        final var put =
+            Win32.resolve(
+                settings3,
+                VT_PUT_ACCELERATOR_KEYS_ENABLED,
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+        check((int) put.invokeExact(settings3, enabled ? 1 : 0), "put_AreBrowserAcceleratorKeysEnabled");
+      } finally {
+        release(settings3);
       }
     } catch (final IllegalStateException e) {
       throw e;

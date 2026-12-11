@@ -60,6 +60,10 @@ sudo pacman -S gtk4 webkit2gtk-4.1 webkitgtk-6.0 --needed
 sudo apt-get install libgtk-4-1 libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1
 ```
 
+With the NVIDIA driver loaded (X11 and Wayland) the library sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before GTK
+starts, because WebKitGTK's DMABuf renderer can crash there; on Wayland it also sets `__NV_DISABLE_EXPLICIT_SYNC=1`.
+A variable that is already set (for example `WEBKIT_DISABLE_DMABUF_RENDERER=0`) is left alone.
+
 ## Installation
 
 The artifacts are in the Maven repository of Zyneon Studios.
@@ -76,7 +80,7 @@ The artifacts are in the Maven repository of Zyneon Studios.
 <dependency>
     <groupId>com.zyneonstudios.apex</groupId>
     <artifactId>jauri-webview</artifactId>
-    <version>0.41</version>
+    <version>0.45</version>
 </dependency>
 ```
 
@@ -88,7 +92,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.zyneonstudios.apex:jauri-webview:0.41")
+    implementation("com.zyneonstudios.apex:jauri-webview:0.45")
 }
 ```
 
@@ -515,6 +519,11 @@ webview.openFile("Pick a picture", FileFilter.of("Images", "png", "jpg"))
 webview.openFiles("Pick files");                                   // CompletableFuture<List<Path>>
 webview.saveFile("Save report", "report.txt", FileFilter.of("Text", "txt")); // nothing is written
 webview.pickFolder("Pick a folder");
+
+// every dialog can start in a folder (ignored when it does not exist)
+webview.openFile("Pick a picture", Path.of(System.getProperty("user.home")), FileFilter.of("Images", "png"));
+webview.saveFile("Save report", startFolder, "report.txt", FileFilter.of("Text", "txt"));
+webview.pickFolder("Pick a folder", startFolder);
 ```
 
 Linux uses `GtkFileDialog` and needs GTK 4.10 or newer, Windows and macOS use the native dialogs (macOS: written, not
@@ -530,6 +539,11 @@ Webview webview = Webview.builder()
 
 String url = webview.getPageUrl();
 ```
+
+On Linux, WebKitGTK only accepts a user agent that follows RFC 7231: every product is `name` or `name/version`. A
+value like `Zyneon/NEXApp/1.0 (LINUX)` has two slashes, so WebKitGTK silently keeps its own user agent (Windows and
+macOS accept it). Write `Zyneon-NEXApp/1.0 (LINUX)` instead; jauri logs a warning on Linux when a value would be
+ignored.
 
 ## Java-JavaScript Bridge
 
@@ -697,6 +711,14 @@ webview.clearSiteData();                // local storage, session storage and co
 Webview.builder().contextMenu(false);   // no right-click menu of the web view (the page's own
                                         // contextmenu listeners still work); or at runtime:
 webview.setContextMenuEnabled(false);
+
+Webview.builder().browserShortcuts(false); // no reload, find, print, zoom or inspector keys, no Ctrl+wheel
+                                           // zoom (the page still hears the keys); or webview
+                                           // .setBrowserShortcutsEnabled(false). WebView2's own
+                                           // shortcuts and zoom control are switched off as well.
+Webview.builder().applicationId("com.example.App"); // Linux: GLib program name, which the desktop
+                                                    // matches with the .desktop file (set before the
+                                                    // first window); ignored elsewhere
 
 if (Webview.isWindowPlacementSupported()) {   // Windows and macOS; Wayland gives no positions
   WindowPosition p = webview.getPosition();

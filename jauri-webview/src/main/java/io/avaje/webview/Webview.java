@@ -675,6 +675,18 @@ public interface Webview extends Closeable, Runnable {
   void setContextMenuEnabled(boolean enabled);
 
   /**
+   * Allows or blocks the shortcuts a browser brings along: reload ({@code F5}, {@code Ctrl+R}),
+   * find, print, zoom ({@code Ctrl} with {@code +}, {@code -}, {@code 0} or the mouse wheel), the
+   * inspector keys ({@code F12}, {@code Ctrl+Shift+I}) and the like. The page still receives the
+   * key events, so its own shortcuts keep working. On Windows the shortcuts and the zoom control of
+   * WebView2 are switched off natively too. Open the inspector with {@link #openDevTools()}
+   * instead. Defaults to {@code true}.
+   *
+   * @param enabled {@code false} to make the page behave like an app and not like a browser
+   */
+  void setBrowserShortcutsEnabled(boolean enabled);
+
+  /**
    * Deletes what the current page stored in this web view: local and session storage, cookies that
    * scripts can see, the cache storage, IndexedDB databases and service workers. This works from
    * the page, so it covers the origin that is showing, not other sites, and not cookies that
@@ -809,6 +821,18 @@ public interface Webview extends Closeable, Runnable {
   CompletableFuture<Optional<Path>> openFile(@Nullable String title, @NonNull FileFilter... filters);
 
   /**
+   * Like {@link #openFile(String, FileFilter...)}, and the dialog starts in a folder.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param directory the folder the dialog starts in, or {@code null} for the one of the system; a
+   *     folder that does not exist is ignored
+   * @param filters the file types to offer, none for all files
+   * @return the file, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> openFile(
+      @Nullable String title, @Nullable Path directory, @NonNull FileFilter... filters);
+
+  /**
    * Shows the file dialog of the system to pick several files to open.
    *
    * @param title the title of the dialog, or {@code null} for the one of the system
@@ -816,6 +840,17 @@ public interface Webview extends Closeable, Runnable {
    * @return the files, empty if the user cancelled; it completes on the UI thread
    */
   CompletableFuture<List<Path>> openFiles(@Nullable String title, @NonNull FileFilter... filters);
+
+  /**
+   * Like {@link #openFiles(String, FileFilter...)}, and the dialog starts in a folder.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param directory the folder the dialog starts in, or {@code null} for the one of the system
+   * @param filters the file types to offer, none for all files
+   * @return the files, empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<List<Path>> openFiles(
+      @Nullable String title, @Nullable Path directory, @NonNull FileFilter... filters);
 
   /**
    * Shows the file dialog of the system to pick where a file is saved. The user is asked before an
@@ -831,12 +866,36 @@ public interface Webview extends Closeable, Runnable {
       @Nullable String title, @Nullable String suggestedName, @NonNull FileFilter... filters);
 
   /**
+   * Like {@link #saveFile(String, String, FileFilter...)}, and the dialog starts in a folder.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param directory the folder the dialog starts in, or {@code null} for the one of the system
+   * @param suggestedName the file name to start with, or {@code null}
+   * @param filters the file types to offer, none for all files
+   * @return the path, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> saveFile(
+      @Nullable String title,
+      @Nullable Path directory,
+      @Nullable String suggestedName,
+      @NonNull FileFilter... filters);
+
+  /**
    * Shows the file dialog of the system to pick a folder.
    *
    * @param title the title of the dialog, or {@code null} for the one of the system
    * @return the folder, or empty if the user cancelled; it completes on the UI thread
    */
   CompletableFuture<Optional<Path>> pickFolder(@Nullable String title);
+
+  /**
+   * Like {@link #pickFolder(String)}, and the dialog starts in a folder.
+   *
+   * @param title the title of the dialog, or {@code null} for the one of the system
+   * @param directory the folder the dialog starts in, or {@code null} for the one of the system
+   * @return the folder, or empty if the user cancelled; it completes on the UI thread
+   */
+  CompletableFuture<Optional<Path>> pickFolder(@Nullable String title, @Nullable Path directory);
 
   /**
    * Adds a listener that's called every time a page finishes loading, whether from {@link
@@ -1021,6 +1080,26 @@ public interface Webview extends Closeable, Runnable {
      * @return this builder
      */
     Builder contextMenu(boolean enabled);
+
+    /**
+     * Allows the shortcuts of a browser (reload, find, print, zoom, inspector keys), see {@link
+     * Webview#setBrowserShortcutsEnabled(boolean)}. Defaults to {@code true}.
+     *
+     * @param enabled {@code false} to block them
+     * @return this builder
+     */
+    Builder browserShortcuts(boolean enabled);
+
+    /**
+     * Names the application towards the desktop. On Linux this is the program name of GLib, which
+     * the desktop matches with the {@code .desktop} file to show the right icon and name, in a
+     * Flatpak usually the Flatpak id. It has to be set before the first window opens. Other
+     * platforms ignore it. Not set by default.
+     *
+     * @param id for example {@code com.example.App}
+     * @return this builder
+     */
+    Builder applicationId(@NonNull String id);
 
     /**
      * Decides what a page may do that needs permission, see {@link PermissionHandler}. Check

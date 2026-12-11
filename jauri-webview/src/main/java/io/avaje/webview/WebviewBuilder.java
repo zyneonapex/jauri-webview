@@ -25,6 +25,8 @@ final class WebviewBuilder implements Builder {
   private DragRegionMode dragRegionMode = DragRegionMode.INHERIT_EXCEPT_CONTROLS;
   private boolean fileNavigation;
   private boolean contextMenu = true;
+  private boolean browserShortcuts = true;
+  private String applicationId;
   private PermissionHandler permissionHandler;
   private DownloadHandler downloadHandler;
   private boolean followSystemTheme;
@@ -184,6 +186,18 @@ final class WebviewBuilder implements Builder {
   }
 
   @Override
+  public WebviewBuilder browserShortcuts(boolean enabled) {
+    this.browserShortcuts = enabled;
+    return this;
+  }
+
+  @Override
+  public WebviewBuilder applicationId(@NonNull String id) {
+    this.applicationId = java.util.Objects.requireNonNull(id, "id");
+    return this;
+  }
+
+  @Override
   public WebviewBuilder fileNavigation(boolean allow) {
     this.fileNavigation = allow;
     return this;
@@ -306,6 +320,9 @@ final class WebviewBuilder implements Builder {
     WebviewBase.BUILDING_DRAG_MODE.set(dragRegionMode);
     WebviewBase.BUILDING_FILE_NAVIGATION.set(fileNavigation);
     try {
+      if (applicationId != null && System.getProperty("os.name", "").toLowerCase().contains("linux")) {
+        GtkWebView.setApplicationId(applicationId);
+      }
       view = createForPlatform();
     } finally {
       WebviewBase.BUILDING_DRAG_MODE.remove();
@@ -336,6 +353,9 @@ final class WebviewBuilder implements Builder {
     }
     if (!contextMenu) {
       view.setContextMenuEnabled(false);
+    }
+    if (!browserShortcuts) {
+      view.setBrowserShortcutsEnabled(false);
     }
     view.permissionHandler = permissionHandler;
     view.downloadHandler = downloadHandler;

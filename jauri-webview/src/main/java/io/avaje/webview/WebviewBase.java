@@ -388,7 +388,35 @@ public abstract sealed class WebviewBase implements Webview
       }, false);
       """;
 
+  /** Stops the keys and the wheel zoom of a browser; the page's own listeners still run. */
+  private static final String BROWSER_SHORTCUTS_JS =
+      """
+      window.addEventListener('keydown', function(e) {
+        if (window.__jauri_shortcuts__ !== false || e.isComposing || e.getModifierState('AltGraph')) {
+          return;
+        }
+        var key = (e.key || '').toLowerCase();
+        var command = e.ctrlKey || e.metaKey;
+        var browserKey = ['f3', 'f5', 'f7', 'f12', 'browserrefresh'].indexOf(key) >= 0;
+        var pageCommand = command && !e.altKey && ['r', 'f', 'p', '+', '=', '-', '0'].indexOf(key) >= 0;
+        var keypadZoom = command && !e.altKey
+            && ['NumpadAdd', 'NumpadSubtract', 'Numpad0'].indexOf(e.code) >= 0;
+        var inspect = ((e.ctrlKey && e.shiftKey && !e.altKey) || (e.metaKey && e.altKey))
+            && ['i', 'j', 'c'].indexOf(key) >= 0;
+        if (browserKey || pageCommand || keypadZoom || inspect
+            || (e.metaKey && e.altKey && key === 'r')) {
+          e.preventDefault();
+        }
+      }, true);
+      window.addEventListener('wheel', function(e) {
+        if (window.__jauri_shortcuts__ === false && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+        }
+      }, {capture: true, passive: false});
+      """;
+
   private volatile boolean contextMenuEnabled = true;
+  private volatile boolean browserShortcutsEnabled = true;
 
   /** Decides permissions of the page, set by the builder. */
   protected volatile @Nullable PermissionHandler permissionHandler;
@@ -435,6 +463,23 @@ public abstract sealed class WebviewBase implements Webview
     setInitScript(script);
     eval(script);
   }
+
+  @Override
+  public void setBrowserShortcutsEnabled(boolean enabled) {
+    browserShortcutsEnabled = enabled;
+    final var script = "window.__jauri_shortcuts__ = " + enabled + ";";
+    setInitScript(script);
+    eval(script);
+    dispatchImpl(() -> setBrowserShortcutsImpl(enabled));
+  }
+
+  /**
+   * Switches the shortcuts of the web view itself, where the platform has them. Runs on the UI
+   * thread; the key filter of the page is set by {@link #setBrowserShortcutsEnabled(boolean)}.
+   *
+   * @param enabled {@code false} to turn them off
+   */
+  protected void setBrowserShortcutsImpl(boolean enabled) {}
 
   private volatile double zoomFactor = 1.0;
 
@@ -503,6 +548,7 @@ public abstract sealed class WebviewBase implements Webview
   private void setupFileDrop() {
     addUserScriptInternal(FILE_DROP_JS.replace("__BLOCK__", Boolean.toString(!fileNavigation)));
     addUserScriptInternal(CONTEXT_MENU_JS);
+    addUserScriptInternal(BROWSER_SHORTCUTS_JS);
   }
 
   private final List<Consumer<FileDrop>> fileDropListeners = new CopyOnWriteArrayList<>();
@@ -706,6 +752,83 @@ public abstract sealed class WebviewBase implements Webview
   @Override
   public String getPageUrl() {
     return callOnUIThread(this::getPageUrlImpl);
+  }
+
+  /**
+   * Whether a {@code User-Agent} follows RFC 7231: products of the form {@code token} or {@code
+   * token/token}, separated by spaces, with comments in parentheses. WebKitGTK ignores a custom
+   * user agent that does not, for example {@code Zyneon/NEXApp/1.0}, which has two slashes, and
+   * silently keeps the default one.
+   *
+   * @param userAgent the user agent string
+   * @return {@code true} if WebKitGTK accepts it
+   */
+  protected static boolean isValidUserAgent(String userAgent) {
+    if (userAgent == null || userAgent.isBlank()) {
+      return false;
+    }
+    int i = 0;
+    final int n = userAgent.length();
+    while (i < n) {
+      final char c = userAgent.charAt(i);
+      if (c == ' ' || c == '\t') {
+        i++;
+      } else if (c == '(') {
+        // a comment, which may nest and may escape characters with a backslash
+        int depth = 0;
+        while (i < n) {
+          final char d = userAgent.charAt(i++);
+          if (d == '\\' && i < n) {
+            i++;
+          } else if (d == '(') {
+            depth++;
+          } else if (d == ')' && --depth == 0) {
+            break;
+          }
+        }
+        if (depth != 0) {
+          return false;
+        }
+      } else {
+        int end = i;
+        while (end < n && userAgent.charAt(end) != ' ' && userAgent.charAt(end) != '\t') {
+          end++;
+        }
+        final var product = userAgent.substring(i, end);
+        final int slash = product.indexOf('/');
+        if (slash != product.lastIndexOf('/') || !isUserAgentProduct(product, slash)) {
+          return false;
+        }
+        i = end;
+      }
+    }
+    return true;
+  }
+
+  /** {@code token} or {@code token/token}, where {@code slash} is the index of the only slash or -1. */
+  private static boolean isUserAgentProduct(String product, int slash) {
+    if (slash < 0) {
+      return isHttpToken(product);
+    }
+    return isHttpToken(product.substring(0, slash)) && isHttpToken(product.substring(slash + 1));
+  }
+
+  private static boolean isHttpToken(String text) {
+    if (text.isEmpty()) {
+      return false;
+    }
+    for (int k = 0; k < text.length(); k++) {
+      final char ch = text.charAt(k);
+      final boolean ok =
+          (ch >= 'a' && ch <= 'z')
+              || (ch >= 'A' && ch <= 'Z')
+              || (ch >= '0' && ch <= '9')
+              || "!#$%&'*+-.^_`|~".indexOf(ch) >= 0;
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
@@ -1066,7 +1189,17 @@ public abstract sealed class WebviewBase implements Webview
   }
 
   // Remembering the window: size, maximized state and position between runs.
-  private Path windowStateFile;
+  private volatile Path windowStateFile;
+  /** Writes the state a moment after the last change, so a window that never closes is saved too. */
+  private static final java.util.concurrent.ScheduledExecutorService STATE_TIMER =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+          r -> {
+            final var thread = new Thread(r, "jauri-window-state");
+            thread.setDaemon(true);
+            return thread;
+          });
+
+  private java.util.concurrent.@Nullable ScheduledFuture<?> pendingStateSave;
   /** Size and position the window had the last time it was neither maximized nor minimized. */
   private int[] normalBounds; // width, height, x, y; x and y are Integer.MIN_VALUE when unknown
 
@@ -1154,7 +1287,46 @@ public abstract sealed class WebviewBase implements Webview
   /** Writes the window state when the window closes. */
   final void rememberWindowOnClose(String id, @Nullable Path directory) {
     windowStateFile = stateFile(id, directory);
-    resizeListeners.add(this::sampleNormalBounds);
+    resizeListeners.add(
+        size -> {
+          sampleNormalBounds(size);
+          scheduleStateSave();
+        });
+    moveListeners.add(
+        _ -> {
+          sampleNormalBounds(null);
+          scheduleStateSave();
+        });
+    windowStateListeners.add(_ -> scheduleStateSave());
+  }
+
+  /** Saves the state shortly after the last change; a new change moves the time back. */
+  private synchronized void scheduleStateSave() {
+    if (windowStateFile == null) {
+      return;
+    }
+    if (pendingStateSave != null) {
+      pendingStateSave.cancel(false);
+    }
+    pendingStateSave =
+        STATE_TIMER.schedule(
+            () -> {
+              try {
+                dispatchImpl(this::autosaveWindowState);
+              } catch (final RuntimeException e) {
+                log.log(DEBUG, "Could not queue the window state", e);
+              }
+            },
+            800,
+            java.util.concurrent.TimeUnit.MILLISECONDS);
+  }
+
+  /** Writes the state on the UI thread, the window stays remembered. */
+  private void autosaveWindowState() {
+    final var file = windowStateFile;
+    if (file != null) {
+      writeWindowState(file);
+    }
   }
 
   private void sampleNormalBounds() {
@@ -1191,6 +1363,16 @@ public abstract sealed class WebviewBase implements Webview
       return;
     }
     windowStateFile = null;
+    synchronized (this) {
+      if (pendingStateSave != null) {
+        pendingStateSave.cancel(false);
+      }
+    }
+    writeWindowState(file);
+  }
+
+  /** Collects what is known about the window and writes it to {@code file}. */
+  private void writeWindowState(Path file) {
     try {
       final var maximized = isMaximized();
       if (normalBounds == null) {
@@ -1215,8 +1397,15 @@ public abstract sealed class WebviewBase implements Webview
         }
       }
       Files.createDirectories(file.getParent());
-      try (var out = Files.newOutputStream(file)) {
+      // through a temporary file, a process that ends in the middle cannot leave a damaged state
+      final var temp = file.resolveSibling(file.getFileName() + ".tmp");
+      try (var out = Files.newOutputStream(temp)) {
         props.store(out, "Window state of Jauri Webview");
+      }
+      try {
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (final AtomicMoveNotSupportedException e) {
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
       }
     } catch (final IOException | RuntimeException e) {
       log.log(WARNING, "Could not save the window state to " + file, e);
@@ -1241,6 +1430,7 @@ public abstract sealed class WebviewBase implements Webview
    *
    * @param mode what to ask for
    * @param title the title, or {@code null}
+   * @param directory the folder the dialog starts in, or {@code null}; may not exist
    * @param suggestedName the file name to start with for {@link DialogMode#SAVE}, or {@code null}
    * @param filters the file types, may be empty
    * @param done called once with the chosen paths, empty for a cancel; may be called later, from
@@ -1249,6 +1439,7 @@ public abstract sealed class WebviewBase implements Webview
   protected void showFileDialogImpl(
       DialogMode mode,
       @Nullable String title,
+      @Nullable Path directory,
       @Nullable String suggestedName,
       List<FileFilter> filters,
       Consumer<List<Path>> done) {
@@ -1257,13 +1448,18 @@ public abstract sealed class WebviewBase implements Webview
   }
 
   private CompletableFuture<List<Path>> fileDialog(
-      DialogMode mode, @Nullable String title, @Nullable String name, FileFilter[] filters) {
+      DialogMode mode,
+      @Nullable String title,
+      @Nullable Path directory,
+      @Nullable String name,
+      FileFilter[] filters) {
     final var result = new CompletableFuture<List<Path>>();
     final var list = List.of(filters.clone());
+    final var start = directory != null && Files.isDirectory(directory) ? directory : null;
     dispatchImpl(
         () -> {
           try {
-            showFileDialogImpl(mode, title, name, list, result::complete);
+            showFileDialogImpl(mode, title, start, name, list, result::complete);
           } catch (final Throwable t) {
             log.log(ERROR, "The file dialog failed", t);
             result.complete(List.of());
@@ -1274,24 +1470,52 @@ public abstract sealed class WebviewBase implements Webview
 
   @Override
   public CompletableFuture<Optional<Path>> openFile(@Nullable String title, @NonNull FileFilter... filters) {
-    return fileDialog(DialogMode.OPEN, title, null, filters).thenApply(l -> l.stream().findFirst());
+    return openFile(title, null, filters);
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> openFile(
+      @Nullable String title, @Nullable Path directory, @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.OPEN, title, directory, null, filters)
+        .thenApply(l -> l.stream().findFirst());
   }
 
   @Override
   public CompletableFuture<List<Path>> openFiles(@Nullable String title, @NonNull FileFilter... filters) {
-    return fileDialog(DialogMode.OPEN_MANY, title, null, filters);
+    return openFiles(title, null, filters);
+  }
+
+  @Override
+  public CompletableFuture<List<Path>> openFiles(
+      @Nullable String title, @Nullable Path directory, @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.OPEN_MANY, title, directory, null, filters);
   }
 
   @Override
   public CompletableFuture<Optional<Path>> saveFile(
       @Nullable String title, @Nullable String suggestedName, @NonNull FileFilter... filters) {
-    return fileDialog(DialogMode.SAVE, title, suggestedName, filters)
+    return saveFile(title, null, suggestedName, filters);
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> saveFile(
+      @Nullable String title,
+      @Nullable Path directory,
+      @Nullable String suggestedName,
+      @NonNull FileFilter... filters) {
+    return fileDialog(DialogMode.SAVE, title, directory, suggestedName, filters)
         .thenApply(l -> l.stream().findFirst());
   }
 
   @Override
   public CompletableFuture<Optional<Path>> pickFolder(@Nullable String title) {
-    return fileDialog(DialogMode.FOLDER, title, null, new FileFilter[0])
+    return pickFolder(title, null);
+  }
+
+  @Override
+  public CompletableFuture<Optional<Path>> pickFolder(
+      @Nullable String title, @Nullable Path directory) {
+    return fileDialog(DialogMode.FOLDER, title, directory, null, new FileFilter[0])
         .thenApply(l -> l.stream().findFirst());
   }
 
@@ -1668,6 +1892,9 @@ public abstract sealed class WebviewBase implements Webview
     onPageLoadedImpl();
     if (!contextMenuEnabled) {
       evalImpl("window.__jauri_context_menu__ = false;");
+    }
+    if (!browserShortcutsEnabled) {
+      evalImpl("window.__jauri_shortcuts__ = false;");
     }
     if (!fileDropListeners.isEmpty()) {
       // the init script can miss a page that is already loading, a drop comes after the load

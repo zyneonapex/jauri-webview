@@ -364,6 +364,13 @@ public final class GtkWebView extends WebviewBase {
     if (closed) {
       return;
     }
+    if (!isValidUserAgent(userAgent)) {
+      log.log(
+          System.Logger.Level.WARNING,
+          "WebKitGTK ignores the user agent \"{0}\": it must follow RFC 7231, a product is token or"
+              + " token/token, so \"A/B/1.0\" is refused. Use \"A-B/1.0\" or \"A/1.0 B/1.0\" instead.",
+          userAgent);
+    }
     try (var a = Arena.ofConfined()) {
       WebKit6.webkitSettingsSetUserAgent(
           WebKit6.webkitWebViewGetSettings(webView), a.allocateFrom(userAgent));
@@ -402,6 +409,7 @@ public final class GtkWebView extends WebviewBase {
   protected void showFileDialogImpl(
       DialogMode mode,
       @org.jspecify.annotations.Nullable String title,
+      java.nio.file.@org.jspecify.annotations.Nullable Path directory,
       @org.jspecify.annotations.Nullable String suggestedName,
       java.util.List<io.avaje.webview.FileFilter> filters,
       java.util.function.Consumer<java.util.List<java.nio.file.Path>> done) {
@@ -414,6 +422,7 @@ public final class GtkWebView extends WebviewBase {
           case FOLDER -> LinuxFileDialog.Kind.FOLDER;
         },
         title,
+        directory,
         suggestedName,
         filters,
         done);
@@ -937,19 +946,22 @@ public final class GtkWebView extends WebviewBase {
   }
 
   /**
-   * NVIDIA GPUs on X11 can crash WebKitGTK's DMABuf renderer, so set
-   * WEBKIT_DISABLE_DMABUF_RENDERER=1 before GTK starts unless it is already set.
+   * NVIDIA GPUs can crash WebKitGTK's DMABuf renderer, on X11 and on Wayland, so set
+   * WEBKIT_DISABLE_DMABUF_RENDERER=1 before GTK starts unless it is already set. On Wayland the
+   * explicit sync of the NVIDIA driver is switched off too (__NV_DISABLE_EXPLICIT_SYNC=1), unless
+   * that variable is set. An application that wants the renderer sets the variable to {@code 0}.
    *
    * <p>Has to go through POSIX {@code setenv()}: WebKitGTK reads it with {@code getenv()} at the C
    * level, where a Java-side property or process environment change never shows up.
    */
   private static void applyDmabufWorkaround() {
-    // Wayland is unaffected, and so is any machine without the NVIDIA driver loaded.
-    if (System.getenv("WAYLAND_DISPLAY") != null
-        || !new File("/sys/module/nvidia").isDirectory()
-        || System.getenv("WEBKIT_DISABLE_DMABUF_RENDERER") != null) {
+    // Machines without the NVIDIA driver loaded are unaffected.
+    if (!new File("/sys/module/nvidia").isDirectory()) {
       return;
     }
+    final var wayland =
+        System.getenv("WAYLAND_DISPLAY") != null
+            || "wayland".equalsIgnoreCase(System.getenv("XDG_SESSION_TYPE"));
     try {
       final var libc = SymbolLookup.libraryLookup("libc.so.6", Arena.global());
       final var setenv =
@@ -962,10 +974,40 @@ public final class GtkWebView extends WebviewBase {
                       ValueLayout.ADDRESS,
                       ValueLayout.JAVA_INT));
       try (var a = Arena.ofConfined()) {
-        final var _ =
-            (int)
-                setenv.invokeExact(
-                    a.allocateFrom("WEBKIT_DISABLE_DMABUF_RENDERER"), a.allocateFrom("1"), 1);
+        if (System.getenv("WEBKIT_DISABLE_DMABUF_RENDERER") == null) {
+          final var _ =
+              (int)
+                  setenv.invokeExact(
+                      a.allocateFrom("WEBKIT_DISABLE_DMABUF_RENDERER"), a.allocateFrom("1"), 1);
+        }
+        if (wayland && System.getenv("__NV_DISABLE_EXPLICIT_SYNC") == null) {
+          final var _ =
+              (int)
+                  setenv.invokeExact(
+                      a.allocateFrom("__NV_DISABLE_EXPLICIT_SYNC"), a.allocateFrom("1"), 1);
+        }
+      }
+    } catch (final Throwable ignored) {
+    }
+  }
+
+  /**
+   * Sets the GLib program name, which the desktop uses as the application id of the window.
+   *
+   * @param id the application id
+   */
+  public static void setApplicationId(String id) {
+    try {
+      final var glib = SymbolLookup.libraryLookup("libglib-2.0.so.0", Arena.global());
+      final var symbol = glib.find("g_set_prgname");
+      if (symbol.isEmpty()) {
+        return;
+      }
+      final var setName =
+          Linker.nativeLinker()
+              .downcallHandle(symbol.get(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+      try (var a = Arena.ofConfined()) {
+        setName.invokeExact(a.allocateFrom(id));
       }
     } catch (final Throwable ignored) {
     }

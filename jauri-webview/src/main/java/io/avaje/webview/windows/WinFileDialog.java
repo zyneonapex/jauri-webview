@@ -72,6 +72,49 @@ final class WinFileDialog {
 
   private WinFileDialog() {}
 
+  /** {@code BFFM_INITIALIZED}, the message that says the folder dialog is open. */
+  private static final int BFFM_INITIALIZED = 1;
+
+  /** {@code BFFM_SETSELECTIONW}. */
+  private static final int BFFM_SETSELECTIONW = 0x467;
+
+  /** The callback of the folder dialog, it lives as long as the class. */
+  private static final MemorySegment BROWSE_CALLBACK = browseCallback();
+
+  private static MemorySegment browseCallback() {
+    try {
+      final var target =
+          java.lang.invoke.MethodHandles.lookup()
+              .findStatic(
+                  WinFileDialog.class,
+                  "onBrowse",
+                  java.lang.invoke.MethodType.methodType(
+                      int.class, MemorySegment.class, int.class, long.class, long.class));
+      return LINKER.upcallStub(
+          target,
+          FunctionDescriptor.of(
+              JAVA_INT, ADDRESS, JAVA_INT, java.lang.foreign.ValueLayout.JAVA_LONG, java.lang.foreign.ValueLayout.JAVA_LONG),
+          Arena.global());
+    } catch (final ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  /** {@code BrowseCallbackProc}: selects the start folder, {@code data} points at its path. */
+  @SuppressWarnings("unused")
+  private static int onBrowse(MemorySegment hwnd, int message, long param, long data) {
+    if (message == BFFM_INITIALIZED && data != 0) {
+      try {
+        final var _ =
+            (long)
+                Win32.SendMessageW.invokeExact(
+                    hwnd, BFFM_SETSELECTIONW, 1L, MemorySegment.ofAddress(data));
+      } catch (final Throwable ignored) {
+      }
+    }
+    return 0;
+  }
+
   /**
    * Shows a dialog for files.
    *
@@ -79,6 +122,7 @@ final class WinFileDialog {
    * @param save {@code true} for a save dialog
    * @param many {@code true} to let the user select several files
    * @param title the title, or {@code null}
+   * @param directory the folder to start in, or {@code null}
    * @param suggestedName the file name to start with, or {@code null}
    * @param filters the file types, may be empty
    * @return the chosen files, empty if cancelled
@@ -88,6 +132,25 @@ final class WinFileDialog {
       boolean save,
       boolean many,
       @Nullable String title,
+      @Nullable Path directory,
+      @Nullable String suggestedName,
+      List<FileFilter> filters) {
+    final var kind =
+        save ? WinShellDialog.Kind.SAVE : many ? WinShellDialog.Kind.OPEN_MANY : WinShellDialog.Kind.OPEN;
+    final var chosen = WinShellDialog.show(owner, kind, title, directory, suggestedName, filters);
+    if (chosen != null) {
+      return chosen;
+    }
+    return oldFiles(owner, save, many, title, directory, suggestedName, filters);
+  }
+
+  /** The dialog of the common dialog library, for a system where the shell dialog can't be made. */
+  private static List<Path> oldFiles(
+      MemorySegment owner,
+      boolean save,
+      boolean many,
+      @Nullable String title,
+      @Nullable Path directory,
       @Nullable String suggestedName,
       List<FileFilter> filters) {
     try (var a = Arena.ofConfined()) {
@@ -109,6 +172,13 @@ final class WinFileDialog {
       ofn.set(JAVA_INT, 56, BUFFER_CHARS);
       if (title != null) {
         ofn.set(ADDRESS, 88, a.allocateFrom(title, StandardCharsets.UTF_16LE));
+      }
+      if (directory != null) {
+        // lpstrInitialDir
+        ofn.set(
+            ADDRESS,
+            80,
+            a.allocateFrom(directory.toAbsolutePath().toString(), StandardCharsets.UTF_16LE));
       }
       var flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
       if (save) {
@@ -142,9 +212,22 @@ final class WinFileDialog {
    *
    * @param owner the window the dialog belongs to
    * @param title the text above the tree, or {@code null}
+   * @param directory the folder that is selected at first, or {@code null}
    * @return the folder, empty if cancelled
    */
-  static List<Path> folder(MemorySegment owner, @Nullable String title) {
+  static List<Path> folder(
+      MemorySegment owner, @Nullable String title, @Nullable Path directory) {
+    final var chosen =
+        WinShellDialog.show(owner, WinShellDialog.Kind.FOLDER, title, directory, null, List.of());
+    if (chosen != null) {
+      return chosen;
+    }
+    return oldFolder(owner, title, directory);
+  }
+
+  /** The tree dialog of the shell, for a system where the shell dialog can't be made. */
+  private static List<Path> oldFolder(
+      MemorySegment owner, @Nullable String title, @Nullable Path directory) {
     try (var a = Arena.ofConfined()) {
       final var info = a.allocate(64, 8);
       final var display = a.allocate(2L * 260, 2);
@@ -154,6 +237,14 @@ final class WinFileDialog {
         info.set(ADDRESS, 24, a.allocateFrom(title, StandardCharsets.UTF_16LE));
       }
       info.set(JAVA_INT, 32, BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE);
+      if (directory != null) {
+        // lpfn and lParam: the callback selects the folder as soon as the dialog is there
+        info.set(ADDRESS, 40, BROWSE_CALLBACK);
+        info.set(
+            ADDRESS,
+            48,
+            a.allocateFrom(directory.toAbsolutePath().toString(), StandardCharsets.UTF_16LE));
+      }
       final var idList = (MemorySegment) BROWSE_FOLDER.invokeExact(info);
       if (idList.address() == 0) {
         return List.of();

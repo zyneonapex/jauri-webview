@@ -129,4 +129,47 @@ class RememberWindowTest {
     }
     assertTrue(seen.get().width() > 0);
   }
+
+  @Test
+  void theStateIsWrittenWhileTheWindowIsStillOpen() throws Exception {
+    final var dir = dataDir();
+    final var written = new AtomicReference<Boolean>(false);
+    try (var w =
+        Webview.builder()
+            .width(500)
+            .height(400)
+            .dataDirectory(dir)
+            .rememberWindow("live")
+            .html("<body>x</body>")
+            .build()) {
+      w.onPageLoaded(_ -> w.setSize(620, 470));
+      w.onResize(
+          size -> {
+            if (Math.abs(size.width() - 620) > 2) {
+              return;
+            }
+            // a window that is killed never closes: the file has to be there before that
+            Thread.ofPlatform()
+                .start(
+                    () -> {
+                      for (var i = 0; i < 50 && !Files.exists(file(dir, "live")); i++) {
+                        try {
+                          Thread.sleep(100);
+                        } catch (final InterruptedException e) {
+                          return;
+                        }
+                      }
+                      written.set(Files.exists(file(dir, "live")));
+                      w.close();
+                    });
+          });
+      w.run();
+    }
+    assertTrue(written.get(), "no state file while the window was open");
+    final var props = new Properties();
+    try (var in = Files.newInputStream(file(dir, "live"))) {
+      props.load(in);
+    }
+    assertTrue(Math.abs(Integer.parseInt(props.getProperty("width")) - 620) <= 2);
+  }
 }

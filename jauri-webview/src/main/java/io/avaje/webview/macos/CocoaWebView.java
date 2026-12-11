@@ -923,6 +923,7 @@ public final class CocoaWebView extends WebviewBase {
   protected void showFileDialogImpl(
       DialogMode mode,
       @org.jspecify.annotations.Nullable String title,
+      java.nio.file.@org.jspecify.annotations.Nullable Path directory,
       @org.jspecify.annotations.Nullable String suggestedName,
       java.util.List<io.avaje.webview.FileFilter> filters,
       java.util.function.Consumer<java.util.List<java.nio.file.Path>> done) {
@@ -933,6 +934,7 @@ public final class CocoaWebView extends WebviewBase {
             mode == DialogMode.SAVE,
             mode == DialogMode.OPEN_MANY,
             title,
+            directory,
             suggestedName,
             filters));
   }

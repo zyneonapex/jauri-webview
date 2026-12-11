@@ -74,6 +74,7 @@ final class LinuxFileDialog {
    * @param parent the {@code GtkWindow*} it belongs to
    * @param kind what to ask for
    * @param title the title, or {@code null}
+   * @param directory the folder to start in, or {@code null}
    * @param suggestedName the file name for a save dialog, or {@code null}
    * @param filters the file types, may be empty
    * @param done receives the choice, empty for a cancel, on the GTK thread
@@ -82,6 +83,7 @@ final class LinuxFileDialog {
       MemorySegment parent,
       Kind kind,
       @Nullable String title,
+      @Nullable Path directory,
       @Nullable String suggestedName,
       List<FileFilter> filters,
       Consumer<List<Path>> done) {
@@ -93,6 +95,15 @@ final class LinuxFileDialog {
         final var _ =
             handle("gtk_file_dialog_set_title", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
                 .invoke(dialog, a.allocateFrom(title));
+      }
+      if (directory != null) {
+        final var folder =
+            (MemorySegment)
+                handle("g_file_new_for_path", FunctionDescriptor.of(ADDRESS, ADDRESS))
+                    .invoke(a.allocateFrom(directory.toAbsolutePath().toString()));
+        handle("gtk_file_dialog_set_initial_folder", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))
+            .invoke(dialog, folder);
+        GLib.gObjectUnref(folder);
       }
       if (kind == Kind.SAVE && suggestedName != null) {
         handle("gtk_file_dialog_set_initial_name", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS))

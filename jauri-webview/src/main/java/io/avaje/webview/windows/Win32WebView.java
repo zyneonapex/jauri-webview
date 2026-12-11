@@ -440,6 +440,21 @@ public final class Win32WebView extends WebviewBase {
     }
   }
 
+  @Override
+  protected void setBrowserShortcutsImpl(boolean enabled) {
+    final var settings = webView2.getSettings();
+    if (settings == null) {
+      return;
+    }
+    try {
+      settings.putBrowserShortcutsEnabled(enabled);
+    } catch (final RuntimeException e) {
+      log.log(java.lang.System.Logger.Level.WARNING, "Could not switch the WebView2 shortcuts: " + e.getMessage());
+    } finally {
+      settings.release();
+    }
+  }
+
   /**
    * Tells whether this Windows draws {@code backdrop}, see {@link Webview#isBackdropSupported}.
    *
@@ -518,8 +533,42 @@ public final class Win32WebView extends WebviewBase {
                       | Win32.SWP_NOACTIVATE
                       | Win32.SWP_NOMOVE
                       | Win32.SWP_FRAMECHANGED);
+      correctClientSize(width, height, frame);
     } catch (final Throwable t) {
       throw new RuntimeException(t);
+    }
+  }
+
+  /**
+   * Makes the client area exactly the requested size. The frame was calculated for a standard
+   * window, but a borderless window has other non-client areas, so the first guess can be off. A
+   * wrong size would grow or shrink a remembered window with every start.
+   *
+   * @param width the requested client width in logical pixels
+   * @param height the requested client height in logical pixels
+   * @param frame the outer size that was applied as the first guess
+   */
+  private void correctClientSize(int width, int height, int[] frame) throws Throwable {
+    // rounded up, so that converting the real size back to logical pixels gives the request again
+    final var wantWidth = (width * currentDpi + Win32.DEFAULT_DPI - 1) / Win32.DEFAULT_DPI;
+    final var wantHeight = (height * currentDpi + Win32.DEFAULT_DPI - 1) / Win32.DEFAULT_DPI;
+    try (var a = Arena.ofConfined()) {
+      final var rect = Win32.getClientRect(hwnd, a);
+      final var haveWidth = rect.get(JAVA_INT, 8) - rect.get(JAVA_INT, 0);
+      final var haveHeight = rect.get(JAVA_INT, 12) - rect.get(JAVA_INT, 4);
+      if (haveWidth == wantWidth && haveHeight == wantHeight) {
+        return;
+      }
+      final var _ =
+          (int)
+              Win32.SetWindowPos.invokeExact(
+                  hwnd,
+                  MemorySegment.NULL,
+                  0,
+                  0,
+                  frame[0] + wantWidth - haveWidth,
+                  frame[1] + wantHeight - haveHeight,
+                  Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_NOMOVE);
     }
   }
 
@@ -683,18 +732,20 @@ public final class Win32WebView extends WebviewBase {
   protected void showFileDialogImpl(
       DialogMode mode,
       @org.jspecify.annotations.Nullable String title,
+      java.nio.file.@org.jspecify.annotations.Nullable Path directory,
       @org.jspecify.annotations.Nullable String suggestedName,
       List<io.avaje.webview.FileFilter> filters,
       java.util.function.Consumer<List<java.nio.file.Path>> done) {
     // The dialog is modal and returns when the user is done.
     done.accept(
         mode == DialogMode.FOLDER
-            ? WinFileDialog.folder(hwnd, title)
+            ? WinFileDialog.folder(hwnd, title, directory)
             : WinFileDialog.files(
                 hwnd,
                 mode == DialogMode.SAVE,
                 mode == DialogMode.OPEN_MANY,
                 title,
+                directory,
                 suggestedName,
                 filters));
   }

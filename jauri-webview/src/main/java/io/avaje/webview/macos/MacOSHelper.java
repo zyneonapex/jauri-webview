@@ -316,6 +316,7 @@ final class MacOSHelper {
       boolean save,
       boolean many,
       String title,
+      java.nio.file.Path directory,
       String suggestedName,
       java.util.List<io.avaje.webview.FileFilter> filters) {
     try (var a = Arena.ofConfined()) {
@@ -330,6 +331,14 @@ final class MacOSHelper {
       }
       if (title != null) {
         sendVoid1(panel, sel(a, "setMessage:"), nsString(a, title));
+      }
+      if (directory != null) {
+        final var url =
+            send1(
+                ObjC.getClass(a, "NSURL"),
+                sel(a, "fileURLWithPath:"),
+                nsString(a, directory.toAbsolutePath().toString()));
+        sendVoid1(panel, sel(a, "setDirectoryURL:"), url);
       }
       if (save && suggestedName != null) {
         sendVoid1(panel, sel(a, "setNameFieldStringValue:"), nsString(a, suggestedName));
